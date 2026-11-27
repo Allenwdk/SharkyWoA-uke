@@ -1,0 +1,5 @@
+dist/
+out/
+*.img
+*.wim
+*.iso

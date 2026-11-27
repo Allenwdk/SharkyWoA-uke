@@ -1,0 +1,31 @@
+# WinSheng - Modular Component Manifest for Xiaomi Pad 6S Pro (sheng, SM8550)
+[board]
+name = "sheng"
+model = "Xiaomi Pad 6S Pro 12.4"
+soc = "SM8550"
+gpu = "Adreno 740 (GEN7_2_1)"
+panel_width = 3048
+panel_height = 2032
+panel_hz = 120
+panel_hz_max = 144
+
+[windows]
+version = "26H2"
+build = "26300.9457"
+edition_index = 3
+edition_name = "Windows 11 Pro"
+arch = "ARM64"
+
+[components]
+WinSM8550Kit       = { repo = "rponeawa/WinSM8550Kit",       branch = "main", role = "soc-kit" }
+WinUEFI-sheng      = { repo = "rponeawa/WinUEFI-sheng",      branch = "main", role = "uefi-acpi" }
+WinAdreno740       = { repo = "rponeawa/WinAdreno740",       branch = "main", role = "gpu-display-wddm" }
+WinSM8550Perf      = { repo = "rponeawa/WinSM8550Perf",      branch = "main", role = "cpu-dvfs-thermal" }
+WinNovatekTouch    = { repo = "rponeawa/WinNovatekTouch",    branch = "main", role = "touch-pen" }
+WinNanosicKeyboard = { repo = "rponeawa/WinNanosicKeyboard", branch = "main", role = "keyboard-touchpad" }
+WinQcomWcn7850     = { repo = "rponeawa/WinQcomWcn7850",     branch = "main", role = "wifi-bt" }
+WinQcomAudio       = { repo = "rponeawa/WinQcomAudio",       branch = "main", role = "audio" }
+WinQcomPower       = { repo = "rponeawa/WinQcomPower",       branch = "main", role = "power-battery-keys" }
+WinQcomSensors     = { repo = "rponeawa/WinQcomSensors",     branch = "main", role = "sensors-fingerprint" }
+WinQcomCamera      = { repo = "rponeawa/WinQcomCamera",      branch = "main", role = "camera" }
+WinQcomUsb         = { repo = "rponeawa/WinQcomUsb",         branch = "main", role = "usb-dp" }
