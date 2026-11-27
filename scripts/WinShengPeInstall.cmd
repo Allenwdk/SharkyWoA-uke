@@ -14,19 +14,20 @@ set LOG=%SRC%\winsheng_pe_install.log
 echo === WinSheng PE Install Start === > %LOG%
 echo SRC=%SRC% >> %LOG%
 
-echo [0/5] Formatting Disk 0 Part 29 userdata 232 GiB to W NTFS and Part 27 rescue 128 MiB to S FAT32...
+echo [0/5] Formatting Disk 0 Part 29 userdata 232 GiB to W NTFS and Part 27 rescue 128 MiB to S FAT...
 echo select disk 0 > X:\dp_prep.txt
 echo select partition 29 >> X:\dp_prep.txt
 echo format fs=ntfs quick label=WIN11 >> X:\dp_prep.txt
 echo assign letter=W >> X:\dp_prep.txt
 echo select partition 27 >> X:\dp_prep.txt
-echo format fs=fat32 quick label=WINESP >> X:\dp_prep.txt
+echo format fs=fat quick label=WINESP >> X:\dp_prep.txt
 echo assign letter=S >> X:\dp_prep.txt
 echo list volume >> X:\dp_prep.txt
 diskpart /s X:\dp_prep.txt >> %LOG% 2>&1
 if not exist W:\ goto :no_w
-if not exist S:\ goto :no_s
-echo [OK] W WIN11 NTFS and S WINESP FAT32 ready.
+set ESP=S:
+if not exist S:\ set ESP=%SRC%
+echo [OK] W WIN11 NTFS and ESP %ESP% ready.
 
 echo [1/5] Applying Windows 11 26H2 Pro ARM64 Index 3 to W...
 dism /Apply-Image /ImageFile:%SRC%\sources\install.swm /SWMFile:%SRC%\sources\install*.swm /Index:3 /ApplyDir:W:\
@@ -42,12 +43,12 @@ mkdir W:\Windows\Panther 2>nul
 copy /Y %SRC%\unattend.xml W:\Windows\Panther\unattend.xml >> %LOG% 2>&1
 xcopy /E /I /Y %SRC%\WinSheng W:\WinSheng >> %LOG% 2>&1
 
-echo [4/5] Configuring UEFI Boot Manager bcdboot and testsigning...
-bcdboot W:\Windows /s S: /f UEFI >> %LOG% 2>&1
-bcdedit /store S:\EFI\Microsoft\Boot\BCD /set {default} testsigning on >> %LOG% 2>&1
-bcdedit /store S:\EFI\Microsoft\Boot\BCD /set {default} nointegritychecks on >> %LOG% 2>&1
-bcdedit /store S:\EFI\Microsoft\Boot\BCD /set {default} bootlog yes >> %LOG% 2>&1
-bcdedit /store S:\EFI\Microsoft\Boot\BCD /set {bootmgr} timeout 3 >> %LOG% 2>&1
+echo [4/5] Configuring UEFI Boot Manager bcdboot on %ESP% and testsigning...
+bcdboot W:\Windows /s %ESP% /f UEFI >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} testsigning on >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} nointegritychecks on >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} bootlog yes >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {bootmgr} timeout 3 >> %LOG% 2>&1
 
 echo [5/5] Disabling installer auto-boot on %SRC% so next UEFI boot enters Windows 11 directly...
 ren %SRC%\EFI\Boot\bootaa64.efi bootaa64.efi.installed >> %LOG% 2>&1
