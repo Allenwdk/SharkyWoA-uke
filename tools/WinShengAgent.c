@@ -67,7 +67,19 @@ __declspec(dllimport) DWORD WaitForSingleObject(HANDLE h, DWORD ms);
 __declspec(dllimport) BOOL CloseHandle(HANDLE h);
 __declspec(dllimport) HANDLE CreateEventW(LPVOID sa, BOOL manual, BOOL init, LPCWSTR name);
 __declspec(dllimport) BOOL SetEvent(HANDLE h);
+__declspec(dllimport) HANDLE CreateFileW(LPCWSTR fn, DWORD acc, DWORD share, LPVOID sa, DWORD disp, DWORD flags, HANDLE tmpl);
+__declspec(dllimport) BOOL WriteFile(HANDLE h, const void *buf, DWORD len, DWORD *written, LPVOID ov);
 __declspec(dllimport) void ExitProcess(uint32_t code);
+
+static void agent_mark(const char *msg) {
+    HANDLE hf = CreateFileW(L"C:\\Users\\Public\\winsheng_agent.log", 0x40000000U, 3U, 0, 4U, 0x80000080U, 0);
+    if (hf && hf != (HANDLE)(uintptr_t)-1) {
+        DWORD n = 0, w = 0;
+        while (msg[n]) n++;
+        WriteFile(hf, msg, n, &w, 0);
+        CloseHandle(hf);
+    }
+}
 
 static SERVICE_STATUS_HANDLE g_Ssh = 0;
 static SERVICE_STATUS g_St;
@@ -95,6 +107,7 @@ static void ServiceMain(DWORD argc, LPWSTR *argv) {
     g_St.dwCheckPoint = 0;
     g_St.dwWaitHint = 0;
     SetServiceStatus(g_Ssh, &g_St);
+    agent_mark("ServiceMain: RUNNING -> launching WinShengAutoCycle.cmd\r\n");
 
     g_StopEvt = CreateEventW(0, 1, 0, 0);
 
@@ -106,9 +119,11 @@ static void ServiceMain(DWORD argc, LPWSTR *argv) {
 
     WCHAR cmdline[] = L"C:\\Windows\\System32\\cmd.exe /c C:\\WinSheng\\WinShengAutoCycle.cmd";
     if (CreateProcessW(0, cmdline, 0, 0, 0, CREATE_NO_WINDOW, 0, L"C:\\WinSheng", &si, &pi)) {
-        WaitForSingleObject(pi.hProcess, 55000U);
+        WaitForSingleObject(pi.hProcess, 150000U);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+    } else {
+        agent_mark("ServiceMain: CreateProcessW FAILED\r\n");
     }
 
     if (g_StopEvt) {
