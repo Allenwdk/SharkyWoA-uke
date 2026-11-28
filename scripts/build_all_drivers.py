@@ -17,8 +17,8 @@ DIST = ROOT / "dist" / "drivers"
 
 DRIVERS = [
     ("WinSM8550Perf",      ["src/WinSM8550Perf.c"], []),
-    ("WinNovatekTouch",    ["src/WinNovatekTouch.c", "src/NvtTouchCore.c", "src/NvtProtocol.c"], ["hidclass.sys:HidRegisterMinidriver"]),
-    ("WinNanosicKeyboard", ["src/WinNanosicKeyboard.c"], ["hidclass.sys:HidRegisterMinidriver"]),
+    ("WinNovatekTouch",    ["src/WinNovatekTouch.c", "src/NvtTouchCore.c", "src/NvtProtocol.c", "src/GeniSpi.c"], ["hidclass.sys:HidRegisterMinidriver"]),
+    ("WinNanosicKeyboard", ["src/WinNanosicKeyboard.c", "src/GeniI2c.c", "src/QcomRpmh.c", "src/Wn8030.c"], ["hidclass.sys:HidRegisterMinidriver"]),
     ("WinQcomPower",       ["src/WinQcomPower.c"], []),
     ("WinQcomWcn7850",     ["src/WinQcomWcn7850.c"], []),
     ("WinQcomAudio",       ["src/WinQcomAudio.c"], []),
