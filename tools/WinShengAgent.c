@@ -69,16 +69,31 @@ __declspec(dllimport) HANDLE CreateEventW(LPVOID sa, BOOL manual, BOOL init, LPC
 __declspec(dllimport) BOOL SetEvent(HANDLE h);
 __declspec(dllimport) HANDLE CreateFileW(LPCWSTR fn, DWORD acc, DWORD share, LPVOID sa, DWORD disp, DWORD flags, HANDLE tmpl);
 __declspec(dllimport) BOOL WriteFile(HANDLE h, const void *buf, DWORD len, DWORD *written, LPVOID ov);
+__declspec(dllimport) BOOL GetExitCodeProcess(HANDLE h, DWORD *code);
+__declspec(dllimport) DWORD SetThreadExecutionState(DWORD flags);
+__declspec(dllimport) DWORD GetLastError(void);
 __declspec(dllimport) void ExitProcess(uint32_t code);
 
 static void agent_mark(const char *msg) {
-    HANDLE hf = CreateFileW(L"C:\\Users\\Public\\winsheng_agent.log", 0x40000000U, 3U, 0, 4U, 0x80000080U, 0);
+    /* FILE_APPEND_DATA (0x00000004), FILE_SHARE_READ|WRITE (3), OPEN_ALWAYS (4), WRITE_THROUGH|NORMAL */
+    HANDLE hf = CreateFileW(L"C:\\Users\\Public\\winsheng_agent.log", 0x00000004U, 3U, 0, 4U, 0x80000080U, 0);
     if (hf && hf != (HANDLE)(uintptr_t)-1) {
         DWORD n = 0, w = 0;
         while (msg[n]) n++;
         WriteFile(hf, msg, n, &w, 0);
         CloseHandle(hf);
     }
+}
+
+static void agent_mark_u32(const char *prefix, uint32_t val) {
+    char buf[96];
+    int p = 0;
+    while (prefix[p] && p < 70) { buf[p] = prefix[p]; p++; }
+    static const char hex[] = "0123456789ABCDEF";
+    buf[p++] = '0'; buf[p++] = 'x';
+    for (int i = 7; i >= 0; i--) buf[p++] = hex[(val >> (i * 4)) & 0xF];
+    buf[p++] = '\r'; buf[p++] = '\n'; buf[p] = 0;
+    agent_mark(buf);
 }
 
 static SERVICE_STATUS_HANDLE g_Ssh = 0;
@@ -93,11 +108,36 @@ static void ServiceCtrlHandler(DWORD ctrl) {
     }
 }
 
+static void run_child(WCHAR *cmdline, DWORD timeout_ms, const char *label) {
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    for (unsigned i = 0; i < sizeof(si); i++) ((uint8_t *)&si)[i] = 0;
+    for (unsigned i = 0; i < sizeof(pi); i++) ((uint8_t *)&pi)[i] = 0;
+    si.cb = sizeof(si);
+    if (CreateProcessW(0, cmdline, 0, 0, 0, CREATE_NO_WINDOW, 0, L"C:\\WinSheng", &si, &pi)) {
+        DWORD wr = WaitForSingleObject(pi.hProcess, timeout_ms);
+        DWORD ec = 0xFFFFFFFFU;
+        GetExitCodeProcess(pi.hProcess, &ec);
+        agent_mark(label);
+        agent_mark_u32("  wait=", wr);
+        agent_mark_u32("  exit=", ec);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    } else {
+        agent_mark(label);
+        agent_mark_u32("  CreateProcessW FAILED gle=", GetLastError());
+    }
+}
+
 static void ServiceMain(DWORD argc, LPWSTR *argv) {
     (void)argc; (void)argv;
+    agent_mark("ServiceMain: entered\r\n");
     static WCHAR svc_name[] = L"WinShengAgent";
     g_Ssh = RegisterServiceCtrlHandlerW(svc_name, ServiceCtrlHandler);
-    if (!g_Ssh) return;
+    if (!g_Ssh) {
+        agent_mark_u32("ServiceMain: RegisterServiceCtrlHandlerW FAILED gle=", GetLastError());
+        return;
+    }
 
     g_St.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     g_St.dwCurrentState = SERVICE_RUNNING;
@@ -107,27 +147,23 @@ static void ServiceMain(DWORD argc, LPWSTR *argv) {
     g_St.dwCheckPoint = 0;
     g_St.dwWaitHint = 0;
     SetServiceStatus(g_Ssh, &g_St);
-    agent_mark("ServiceMain: RUNNING -> launching WinShengAutoCycle.cmd\r\n");
+
+    /* Keep system and display awake while running verification (prevent 60s Lock Screen S0ix) */
+    SetThreadExecutionState(0x80000003U);
+    agent_mark("ServiceMain: RUNNING (awake lock held)\r\n");
 
     g_StopEvt = CreateEventW(0, 1, 0, 0);
 
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    for (unsigned i = 0; i < sizeof(si); i++) ((uint8_t *)&si)[i] = 0;
-    for (unsigned i = 0; i < sizeof(pi); i++) ((uint8_t *)&pi)[i] = 0;
-    si.cb = sizeof(si);
+    /* 1. Fast native C GPU + UMD + Battery verifier (< 2s, zero PowerShell overhead) */
+    WCHAR gpu_cmd[] = L"C:\\WinSheng\\WinShengGpuVerify.exe";
+    run_child(gpu_cmd, 25000U, "Child: WinShengGpuVerify.exe\r\n");
 
+    /* 2. Full AutoCycle (PnP + Battery WMI + Sensors/ALS + S0ix + optional reboot) */
     WCHAR cmdline[] = L"C:\\Windows\\System32\\cmd.exe /c C:\\WinSheng\\WinShengAutoCycle.cmd";
-    if (CreateProcessW(0, cmdline, 0, 0, 0, CREATE_NO_WINDOW, 0, L"C:\\WinSheng", &si, &pi)) {
-        WaitForSingleObject(pi.hProcess, 150000U);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    } else {
-        agent_mark("ServiceMain: CreateProcessW FAILED\r\n");
-    }
+    run_child(cmdline, 150000U, "Child: WinShengAutoCycle.cmd\r\n");
 
     if (g_StopEvt) {
-        WaitForSingleObject(g_StopEvt, 5000U);
+        WaitForSingleObject(g_StopEvt, 3000U);
         CloseHandle(g_StopEvt);
     }
     g_St.dwCurrentState = SERVICE_STOPPED;
@@ -135,11 +171,14 @@ static void ServiceMain(DWORD argc, LPWSTR *argv) {
 }
 
 void mainCRTStartup(void) {
+    agent_mark("mainCRTStartup: WinShengAgent v2 entered\r\n");
     static WCHAR svc_name[] = L"WinShengAgent";
     SERVICE_TABLE_ENTRYW table[2] = {
         { svc_name, ServiceMain },
         { 0, 0 }
     };
-    StartServiceCtrlDispatcherW(table);
+    if (!StartServiceCtrlDispatcherW(table)) {
+        agent_mark_u32("mainCRTStartup: StartServiceCtrlDispatcherW FAILED gle=", GetLastError());
+    }
     ExitProcess(0);
 }

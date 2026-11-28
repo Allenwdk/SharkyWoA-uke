@@ -30,6 +30,7 @@ __declspec(dllimport) BOOL    GetSystemPowerStatus(SYSTEM_POWER_STATUS *sps);
 __declspec(dllimport) HANDLE  CreateFileW(LPCWSTR fn, DWORD acc, DWORD share, LPVOID sa, DWORD disp, DWORD flags, HANDLE tmpl);
 __declspec(dllimport) BOOL    WriteFile(HANDLE h, const void *buf, DWORD len, DWORD *w, LPVOID ov);
 __declspec(dllimport) BOOL    CloseHandle(HANDLE h);
+__declspec(dllimport) DWORD   GetLastError(void);
 __declspec(dllimport) void    ExitProcess(uint32_t code);
 
 static HANDLE g_File = (HANDLE)(uintptr_t)-1;
@@ -62,26 +63,37 @@ typedef HRESULT (*PFN_D3D11CreateDevice)(
     const uint32_t *pFeatureLevels, uint32_t FeatureLevels, uint32_t SDKVersion,
     LPVOID *ppDevice, uint32_t *pFeatureLevel, LPVOID *ppImmediateContext);
 
+void mainCRTStartup(void);
+static const void *const g_reloc_anchor = (const void *)&mainCRTStartup;
 void mainCRTStartup(void) {
+    (void)g_reloc_anchor;
     g_File = CreateFileW(L"C:\\Users\\Public\\gpu_verify.log", 0x40000000U, 3U, 0, 2U /* CREATE_ALWAYS */, 0x80000080U /* WRITE_THROUGH */, 0);
     puts_raw("=== WinShengGpuVerify (ARM64 Native) ===\r\n");
 
     HMODULE hUmd11 = LoadLibraryW(L"d3d10umd.dll");
+    DWORD e11 = hUmd11 ? 0 : GetLastError();
     LPVOID fn10 = hUmd11 ? GetProcAddress(hUmd11, "OpenAdapter10_2") : 0;
     puts_raw("d3d10umd.dll="); puts_raw(hUmd11 ? "LOADED" : "FAIL");
+    if (!hUmd11) { puts_raw(" gle="); put_u32(e11); }
     puts_raw(" OpenAdapter10_2="); puts_raw(fn10 ? "OK" : "MISSING");
     puts_raw("\r\n");
 
     HMODULE hUmd12 = LoadLibraryW(L"fd740_d3d12umd.dll");
+    DWORD e12 = hUmd12 ? 0 : GetLastError();
     LPVOID fn12 = hUmd12 ? GetProcAddress(hUmd12, "OpenAdapter12") : 0;
     puts_raw("fd740_d3d12umd.dll="); puts_raw(hUmd12 ? "LOADED" : "FAIL");
+    if (!hUmd12) { puts_raw(" gle="); put_u32(e12); }
     puts_raw(" OpenAdapter12="); puts_raw(fn12 ? "OK" : "MISSING");
     puts_raw("\r\n");
 
     HMODULE hVk = LoadLibraryW(L"vulkan_freedreno.dll");
+    DWORD evk = hVk ? 0 : GetLastError();
     LPVOID fnVk = hVk ? GetProcAddress(hVk, "vk_icdGetInstanceProcAddr") : 0;
+    LPVOID fnVkNeg = hVk ? GetProcAddress(hVk, "vk_icdNegotiateLoaderICDInterfaceVersion") : 0;
     puts_raw("vulkan_freedreno.dll="); puts_raw(hVk ? "LOADED" : "FAIL");
+    if (!hVk) { puts_raw(" gle="); put_u32(evk); }
     puts_raw(" vk_icdGetInstanceProcAddr="); puts_raw(fnVk ? "OK" : "MISSING");
+    puts_raw(" vk_icdNegotiate="); puts_raw(fnVkNeg ? "OK" : "MISSING");
     puts_raw("\r\n");
 
     SYSTEM_POWER_STATUS sps;
