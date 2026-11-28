@@ -1,10 +1,11 @@
 /*
- * WinShengGpuVerify.c - Native ARM64 User-Mode Hardware Verifier for Xiaomi Pad 6S Pro.
+ * WinShengGpuVerify.c - Native ARM64 User-Mode Hardware Verifier (write-through).
  * Verifies:
- *   1. Native D3D11 (d3d11.dll + dxgi.dll -> Qualcomm Adreno 740 GPU)
- *   2. Native D3D12 (fd740_d3d12umd.dll OpenAdapter12 export + d3d12.dll)
+ *   1. Native Freedreno D3D10/11 UMD (d3d10umd.dll OpenAdapter10_2)
+ *   2. Native Freedreno D3D12 UMD (fd740_d3d12umd.dll OpenAdapter12)
  *   3. Native Turnip Vulkan 1.3 ICD (vulkan_freedreno.dll vk_icdGetInstanceProcAddr)
  *   4. Real Windows Battery API (GetSystemPowerStatus)
+ *   5. Live D3D11CreateDevice(HARDWARE) on Qualcomm Adreno 740 GPU
  */
 #include <stdint.h>
 
@@ -26,16 +27,18 @@ typedef struct _SYSTEM_POWER_STATUS {
 __declspec(dllimport) HMODULE LoadLibraryW(LPCWSTR name);
 __declspec(dllimport) LPVOID  GetProcAddress(HMODULE mod, LPCSTR name);
 __declspec(dllimport) BOOL    GetSystemPowerStatus(SYSTEM_POWER_STATUS *sps);
-__declspec(dllimport) HANDLE  GetStdHandle(uint32_t n);
+__declspec(dllimport) HANDLE  CreateFileW(LPCWSTR fn, DWORD acc, DWORD share, LPVOID sa, DWORD disp, DWORD flags, HANDLE tmpl);
 __declspec(dllimport) BOOL    WriteFile(HANDLE h, const void *buf, DWORD len, DWORD *w, LPVOID ov);
+__declspec(dllimport) BOOL    CloseHandle(HANDLE h);
 __declspec(dllimport) void    ExitProcess(uint32_t code);
 
-static HANDLE g_Out;
+static HANDLE g_File = (HANDLE)(uintptr_t)-1;
 
 static void puts_raw(const char *s) {
+    if (g_File == (HANDLE)(uintptr_t)-1) return;
     DWORD n = 0, w = 0;
     while (s[n]) n++;
-    WriteFile(g_Out, s, n, &w, 0);
+    WriteFile(g_File, s, n, &w, 0);
 }
 
 static void put_u32(uint32_t v) {
@@ -59,31 +62,10 @@ typedef HRESULT (*PFN_D3D11CreateDevice)(
     const uint32_t *pFeatureLevels, uint32_t FeatureLevels, uint32_t SDKVersion,
     LPVOID *ppDevice, uint32_t *pFeatureLevel, LPVOID *ppImmediateContext);
 
-typedef HRESULT (*PFN_D3D12CreateDevice)(
-    LPVOID pAdapter, uint32_t MinFeatureLevel, const uint8_t *riid, LPVOID *ppDevice);
-
 void mainCRTStartup(void) {
-    g_Out = GetStdHandle((uint32_t)-11);
+    g_File = CreateFileW(L"C:\\Users\\Public\\gpu_verify.log", 0x40000000U, 3U, 0, 2U /* CREATE_ALWAYS */, 0x80000080U /* WRITE_THROUGH */, 0);
     puts_raw("=== WinShengGpuVerify (ARM64 Native) ===\r\n");
 
-    /* 1. D3D11 hardware device on Adreno 740 */
-    HMODULE hD3d11 = LoadLibraryW(L"d3d11.dll");
-    puts_raw("d3d11.dll="); puts_raw(hD3d11 ? "LOADED" : "FAIL");
-    if (hD3d11) {
-        PFN_D3D11CreateDevice fn = (PFN_D3D11CreateDevice)GetProcAddress(hD3d11, "D3D11CreateDevice");
-        if (fn) {
-            LPVOID dev = 0, ctx = 0;
-            uint32_t fl = 0;
-            /* D3D_DRIVER_TYPE_HARDWARE = 1, D3D11_SDK_VERSION = 7 */
-            HRESULT hr = fn(0, 1U, 0, 0, 0, 0, 7U, &dev, &fl, &ctx);
-            puts_raw(" D3D11CreateDevice(HW) hr="); put_hex32(hr);
-            puts_raw(" feature_level="); put_hex32(fl);
-            puts_raw(" dev="); puts_raw(dev ? "OK" : "NULL");
-        }
-    }
-    puts_raw("\r\n");
-
-    /* 2. Native Freedreno D3D10/11 UMD + D3D12 UMD exports */
     HMODULE hUmd11 = LoadLibraryW(L"d3d10umd.dll");
     LPVOID fn10 = hUmd11 ? GetProcAddress(hUmd11, "OpenAdapter10_2") : 0;
     puts_raw("d3d10umd.dll="); puts_raw(hUmd11 ? "LOADED" : "FAIL");
@@ -96,14 +78,12 @@ void mainCRTStartup(void) {
     puts_raw(" OpenAdapter12="); puts_raw(fn12 ? "OK" : "MISSING");
     puts_raw("\r\n");
 
-    /* 3. Native Turnip Vulkan 1.3 ICD */
     HMODULE hVk = LoadLibraryW(L"vulkan_freedreno.dll");
     LPVOID fnVk = hVk ? GetProcAddress(hVk, "vk_icdGetInstanceProcAddr") : 0;
     puts_raw("vulkan_freedreno.dll="); puts_raw(hVk ? "LOADED" : "FAIL");
     puts_raw(" vk_icdGetInstanceProcAddr="); puts_raw(fnVk ? "OK" : "MISSING");
     puts_raw("\r\n");
 
-    /* 4. Real Windows Battery API (battc.sys -> GetSystemPowerStatus) */
     SYSTEM_POWER_STATUS sps;
     for (unsigned i = 0; i < sizeof(sps); i++) ((uint8_t *)&sps)[i] = 0;
     BOOL ok = GetSystemPowerStatus(&sps);
@@ -113,5 +93,20 @@ void mainCRTStartup(void) {
     puts_raw(" pct="); put_u32(sps.BatteryLifePercent);
     puts_raw("\r\n");
 
+    HMODULE hD3d11 = LoadLibraryW(L"d3d11.dll");
+    puts_raw("d3d11.dll="); puts_raw(hD3d11 ? "LOADED" : "FAIL");
+    if (hD3d11) {
+        PFN_D3D11CreateDevice fn = (PFN_D3D11CreateDevice)GetProcAddress(hD3d11, "D3D11CreateDevice");
+        if (fn) {
+            LPVOID dev = 0, ctx = 0;
+            uint32_t fl = 0;
+            HRESULT hr = fn(0, 1U, 0, 0, 0, 0, 7U, &dev, &fl, &ctx);
+            puts_raw(" D3D11CreateDevice(HW) hr="); put_hex32(hr);
+            puts_raw(" feature_level="); put_hex32(fl);
+            puts_raw(" dev="); puts_raw(dev ? "OK" : "NULL");
+        }
+    }
+    puts_raw("\r\nDONE\r\n");
+    if (g_File != (HANDLE)(uintptr_t)-1) CloseHandle(g_File);
     ExitProcess(0);
 }
