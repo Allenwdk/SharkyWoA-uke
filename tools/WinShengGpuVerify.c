@@ -64,9 +64,9 @@ typedef HRESULT (*PFN_D3D11CreateDevice)(
     LPVOID *ppDevice, uint32_t *pFeatureLevel, LPVOID *ppImmediateContext);
 
 void mainCRTStartup(void);
-static const void *const g_reloc_anchor = (const void *)&mainCRTStartup;
+const void *volatile g_reloc_anchor = (const void *)&mainCRTStartup;
 void mainCRTStartup(void) {
-    (void)g_reloc_anchor;
+    if (!g_reloc_anchor) ExitProcess(1);
     g_File = CreateFileW(L"C:\\Users\\Public\\gpu_verify.log", 0x40000000U, 3U, 0, 2U /* CREATE_ALWAYS */, 0x80000080U /* WRITE_THROUGH */, 0);
     puts_raw("=== WinShengGpuVerify (ARM64 Native) ===\r\n");
 
