@@ -148,9 +148,8 @@ static void ServiceMain(DWORD argc, LPWSTR *argv) {
     g_St.dwWaitHint = 0;
     SetServiceStatus(g_Ssh, &g_St);
 
-    /* Keep system and display awake while running verification (prevent 60s Lock Screen S0ix) */
-    SetThreadExecutionState(0x80000003U);
-    agent_mark("ServiceMain: RUNNING (awake lock held)\r\n");
+    /* Do NOT hold ES_DISPLAY_REQUIRED so Modern Standby (S0ix) enter+wake tests can transition cleanly */
+    agent_mark("ServiceMain: RUNNING\r\n");
 
     g_StopEvt = CreateEventW(0, 1, 0, 0);
 
