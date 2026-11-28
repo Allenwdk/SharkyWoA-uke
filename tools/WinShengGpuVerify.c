@@ -63,12 +63,101 @@ typedef HRESULT (*PFN_D3D11CreateDevice)(
     const uint32_t *pFeatureLevels, uint32_t FeatureLevels, uint32_t SDKVersion,
     LPVOID *ppDevice, uint32_t *pFeatureLevel, LPVOID *ppImmediateContext);
 
+typedef struct _KMT_ADAPTERINFO {
+    uint32_t hAdapter;
+    uint32_t LuidLow;
+    int32_t  LuidHigh;
+    uint32_t NumOfSources;
+    uint32_t bPresentMoveRegionsPreferred;
+} KMT_ADAPTERINFO;
+
+typedef struct _KMT_ENUMADAPTERS2 {
+    uint32_t NumAdapters;
+    KMT_ADAPTERINFO *pAdapters;
+} KMT_ENUMADAPTERS2;
+
+typedef struct _KMT_ESCAPE {
+    uint32_t hAdapter;
+    uint32_t hDevice;
+    uint32_t Type;
+    uint32_t Flags;
+    void    *pPrivateDriverData;
+    uint32_t PrivateDriverDataSize;
+    uint32_t hContext;
+} KMT_ESCAPE;
+
+typedef int32_t (*PFN_D3DKMTEnumAdapters2)(KMT_ENUMADAPTERS2 *);
+typedef int32_t (*PFN_D3DKMTEscape)(const KMT_ESCAPE *);
+
+static void probe_kmd_escape(void) {
+    HMODULE hGdi = LoadLibraryW(L"gdi32.dll");
+    if (!hGdi) { puts_raw("KMD_ESCAPE: gdi32.dll FAIL\r\n"); return; }
+    PFN_D3DKMTEnumAdapters2 fnEnum = (PFN_D3DKMTEnumAdapters2)GetProcAddress(hGdi, "D3DKMTEnumAdapters2");
+    PFN_D3DKMTEscape fnEsc = (PFN_D3DKMTEscape)GetProcAddress(hGdi, "D3DKMTEscape");
+    if (!fnEnum || !fnEsc) { puts_raw("KMD_ESCAPE: procs missing\r\n"); return; }
+    KMT_ADAPTERINFO infos[8];
+    KMT_ENUMADAPTERS2 ea;
+    ea.NumAdapters = 8;
+    ea.pAdapters = infos;
+    int32_t st = fnEnum(&ea);
+    puts_raw("KMD_ENUM2 st="); put_hex32((uint32_t)st);
+    puts_raw(" num="); put_u32(ea.NumAdapters);
+    puts_raw("\r\n");
+    if (st != 0) return;
+    for (uint32_t i = 0; i < ea.NumAdapters && i < 8; i++) {
+        uint8_t buf[1040];
+        for (unsigned k = 0; k < sizeof(buf); k++) buf[k] = 0;
+        /* struct topazgpu_escape: magic=0x55504754 ('TGPU'), nr=0x1000 (VERSION), size=28, ret=0, data[1024] */
+        *(uint32_t *)(buf + 0) = 0x55504754U;
+        *(uint32_t *)(buf + 4) = 0x1000U;
+        *(uint32_t *)(buf + 8) = 28U;
+        KMT_ESCAPE esc;
+        for (unsigned k = 0; k < sizeof(esc); k++) ((uint8_t *)&esc)[k] = 0;
+        esc.hAdapter = infos[i].hAdapter;
+        esc.Type = 0; /* D3DKMT_ESCAPE_DRIVERPRIVATE */
+        esc.pPrivateDriverData = buf;
+        esc.PrivateDriverDataSize = sizeof(buf);
+        int32_t es = fnEsc(&esc);
+        int32_t ret = *(int32_t *)(buf + 12);
+        puts_raw("  adapter["); put_u32(i);
+        puts_raw("] h="); put_hex32(infos[i].hAdapter);
+        puts_raw(" srcs="); put_u32(infos[i].NumOfSources);
+        puts_raw(" esc_st="); put_hex32((uint32_t)es);
+        puts_raw(" ret="); put_hex32((uint32_t)ret);
+        if (es == 0 && ret == 0) {
+            puts_raw(" ver="); put_u32(*(uint32_t *)(buf + 16));
+            puts_raw("."); put_u32(*(uint32_t *)(buf + 20));
+            puts_raw(" name=");
+            char nm[16];
+            for (int c = 0; c < 15; c++) nm[c] = (char)buf[28 + c];
+            nm[15] = 0;
+            puts_raw(nm);
+            /* Also query DRM_MSM_GET_PARAM (0x40 + 0 = 0x40), param=1 (GPU_ID) -> triggers HwStart()! */
+            for (unsigned k = 0; k < sizeof(buf); k++) buf[k] = 0;
+            *(uint32_t *)(buf + 0) = 0x55504754U;
+            *(uint32_t *)(buf + 4) = 0x40U; /* DRM_COMMAND_BASE + DRM_MSM_GET_PARAM */
+            *(uint32_t *)(buf + 8) = 16U;   /* sizeof(struct drm_msm_param) */
+            *(uint32_t *)(buf + 16) = 1U;   /* pipe = MSM_PIPE_3D0 */
+            *(uint32_t *)(buf + 20) = 1U;   /* param = MSM_PARAM_GPU_ID */
+            int32_t ps = fnEsc(&esc);
+            int32_t pret = *(int32_t *)(buf + 12);
+            uint32_t gid = *(uint32_t *)(buf + 24);
+            puts_raw(" param_st="); put_hex32((uint32_t)ps);
+            puts_raw(" pret="); put_hex32((uint32_t)pret);
+            puts_raw(" gpu_id="); put_hex32(gid);
+        }
+        puts_raw("\r\n");
+    }
+}
+
 void mainCRTStartup(void);
 const void *volatile g_reloc_anchor = (const void *)&mainCRTStartup;
 void mainCRTStartup(void) {
     if (!g_reloc_anchor) ExitProcess(1);
     g_File = CreateFileW(L"C:\\Users\\Public\\gpu_verify.log", 0x40000000U, 3U, 0, 2U /* CREATE_ALWAYS */, 0x80000080U /* WRITE_THROUGH */, 0);
     puts_raw("=== WinShengGpuVerify (ARM64 Native) ===\r\n");
+
+    probe_kmd_escape();
 
     HMODULE hUmd11 = LoadLibraryW(L"d3d10umd.dll");
     DWORD e11 = hUmd11 ? 0 : GetLastError();
@@ -112,7 +201,8 @@ void mainCRTStartup(void) {
         if (fn) {
             LPVOID dev = 0, ctx = 0;
             uint32_t fl = 0;
-            HRESULT hr = fn(0, 1U, 0, 0, 0, 0, 7U, &dev, &fl, &ctx);
+            const uint32_t fls[4] = { 0xb000U, 0xa100U, 0xa000U, 0x9300U };
+            HRESULT hr = fn(0, 1U, 0, 0, fls, 4U, 7U, &dev, &fl, &ctx);
             puts_raw(" D3D11CreateDevice(HW) hr="); put_hex32(hr);
             puts_raw(" feature_level="); put_hex32(fl);
             puts_raw(" dev="); puts_raw(dev ? "OK" : "NULL");
