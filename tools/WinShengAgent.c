@@ -153,11 +153,8 @@ static void ServiceMain(DWORD argc, LPWSTR *argv) {
 
     g_StopEvt = CreateEventW(0, 1, 0, 0);
 
-    /* 1. Fast native C GPU + UMD + Battery verifier (< 2s, zero PowerShell overhead) */
-    WCHAR gpu_cmd[] = L"C:\\WinSheng\\WinShengGpuVerify.exe";
-    run_child(gpu_cmd, 25000U, "Child: WinShengGpuVerify.exe\r\n");
-
-    /* 2. Full AutoCycle (PnP + Battery WMI + Sensors/ALS + S0ix + optional reboot) */
+    /* Run AutoCycle directly (extra_diag.cmd handles log capture, gpu_probe_v4, and optional reboot) */
+    agent_mark("Launching: WinShengAutoCycle.cmd\r\n");
     WCHAR cmdline[] = L"C:\\Windows\\System32\\cmd.exe /c C:\\WinSheng\\WinShengAutoCycle.cmd";
     run_child(cmdline, 150000U, "Child: WinShengAutoCycle.cmd\r\n");
 
@@ -170,7 +167,7 @@ static void ServiceMain(DWORD argc, LPWSTR *argv) {
 }
 
 void mainCRTStartup(void) {
-    agent_mark("mainCRTStartup: WinShengAgent v2 entered\r\n");
+    agent_mark("mainCRTStartup: WinShengAgent v3 entered\r\n");
     static WCHAR svc_name[] = L"WinShengAgent";
     SERVICE_TABLE_ENTRYW table[2] = {
         { svc_name, ServiceMain },
