@@ -323,11 +323,14 @@ def main() -> int:
     init_ps1 = repo_root / "scripts" / "WinShengInit.ps1"
     if init_ps1.is_file():
         shutil.copy2(init_ps1, ws_dir / "WinShengInit.ps1")
-    for sub in ("drivers", "firmware"):
+    for sub in ("drivers", "firmware", "umd"):
         src_sub = repo_root / "dist" / sub
         if src_sub.is_dir():
             shutil.copytree(src_sub, ws_dir / sub, dirs_exist_ok=True)
             print(f"[OK] Bundled {sub}/ from {src_sub}")
+    stress_ps1 = repo_root / "scripts" / "WinShengStress.ps1"
+    if stress_ps1.is_file():
+        shutil.copy2(stress_ps1, ws_dir / "WinShengStress.ps1")
 
     # 4. Extract ISO + split SWM + inject WinPE scripts if ISO provided
     if not args.skip_iso:
