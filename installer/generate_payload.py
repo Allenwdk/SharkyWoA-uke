@@ -372,35 +372,42 @@ def raw_to_android_sparse(src_path: Path, dst_path: Path, blk_sz: int = 4096, ma
 
 
 def build_fat32_stage_image(payload_dir: Path, stage_img: Path, size_mb: int = 0) -> None:
-    """Create a FAT32 Android-sparse image containing payload_dir for high-speed `fastboot flash -S 512M`."""
+    """Create a 4096-byte-sector FAT32 Android-sparse image (matching UFS 4.0 LUN0) for `fastboot flash -S 512M`."""
     raw_img = stage_img.with_suffix(".raw.img")
     for p in (stage_img, raw_img):
         if p.exists():
             p.unlink()
     total_bytes = sum(p.stat().st_size for p in payload_dir.rglob("*") if p.is_file())
-    auto_mb = max(256, (total_bytes // (1024 * 1024)) + 512)
+    # FAT32 with 4096B sectors & 32 KiB clusters needs >=300 MiB minimum and ~512 MiB headroom
+    auto_mb = max(320, (total_bytes // (1024 * 1024)) + 512)
     if size_mb <= 0 or size_mb < auto_mb:
         size_mb = auto_mb
-    print(f"[INFO] Building {size_mb} MiB FAT32 staging image (payload={total_bytes // (1024 * 1024)} MiB)...")
-    if sys.platform == "darwin":
-        subprocess.check_call([
-            "hdiutil", "create", "-size", f"{size_mb}m", "-fs", "MS-DOS",
-            "-volname", "WINSTAGE", "-layout", "NONE", "-srcfolder", str(payload_dir),
-            "-format", "UDTO", "-ov", str(raw_img.with_suffix(""))
-        ])
-        cdr = raw_img.with_suffix(".cdr")
-        if cdr.is_file():
-            cdr.rename(raw_img)
-    else:
-        mkfs = shutil.which("mkfs.vfat") or shutil.which("mkfs.fat")
-        mcopy = shutil.which("mcopy")
-        if not mkfs or not mcopy:
-            raise FileNotFoundError("Install dosfstools and mtools (`sudo apt install dosfstools mtools`) to build winstage.img on Linux.")
-        with open(raw_img, "wb") as f:
-            f.truncate(size_mb * 1024 * 1024)
-        subprocess.check_call([mkfs, "-F", "32", "-n", "WINSTAGE", str(raw_img)])
-        for item in sorted(payload_dir.iterdir()):
-            subprocess.check_call([mcopy, "-i", str(raw_img), "-s", str(item), "::/"])
+    mkfs = (
+        shutil.which("mkfs.vfat")
+        or shutil.which("mkfs.fat")
+        or ("/opt/homebrew/sbin/mkfs.vfat" if Path("/opt/homebrew/sbin/mkfs.vfat").is_file() else None)
+        or ("/usr/local/sbin/mkfs.vfat" if Path("/usr/local/sbin/mkfs.vfat").is_file() else None)
+    )
+    mcopy = shutil.which("mcopy") or ("/opt/homebrew/bin/mcopy" if Path("/opt/homebrew/bin/mcopy").is_file() else None)
+    if not mkfs or not mcopy:
+        raise FileNotFoundError(
+            "Install dosfstools and mtools (`brew install dosfstools mtools` on macOS or "
+            "`sudo apt install dosfstools mtools` on Linux) to build 4K-sector UFS FAT32 winstage.img."
+        )
+    print(f"[INFO] Building {size_mb} MiB 4K-sector FAT32 staging image (payload={total_bytes // (1024 * 1024)} MiB)...")
+    with open(raw_img, "wb") as f:
+        f.truncate(size_mb * 1024 * 1024)
+    # UFS 4.0 on sheng has 4096-byte logical sectors (-S 4096) — required for UEFI FatDxe & Linux vfat!
+    subprocess.check_call([mkfs, "-F", "32", "-S", "4096", "-s", "8", "-n", "WINSTAGE", str(raw_img)])
+    env = os.environ.copy()
+    env["MTOOLS_SKIP_CHECK"] = "1"
+    for item in sorted(payload_dir.iterdir()):
+        subprocess.check_call([mcopy, "-i", str(raw_img), "-s", str(item), "::/"], env=env)
+    with open(raw_img, "rb") as f:
+        bpb = f.read(512)
+    bps = int.from_bytes(bpb[11:13], "little")
+    if bps != 4096:
+        raise RuntimeError(f"Expected 4096-byte FAT32 sectors for UFS 4.0, got {bps}")
     raw_to_android_sparse(raw_img, stage_img)
     raw_img.unlink(missing_ok=True)
 
