@@ -99,7 +99,7 @@ def generate_unattend_xml(username: str, password: str, computer_name: str = "WI
 """
 
 
-def generate_pe_install_cmd(mode: str, esp_part: int, win_part: int, image_index: int) -> str:
+def generate_pe_install_cmd(mode: str, esp_part: int, stage_part: int, win_part: int, image_index: int) -> str:
     mode_label = "DUAL-BOOT (Android + userdata preserved)" if mode == "dual" else "SINGLE-BOOT (Full Disk Windows 11)"
     script = f"""@echo off
 setlocal EnableExtensions
@@ -107,7 +107,7 @@ title WinSheng Unattended Windows 11 26H2 ARM64 Installer [{mode_label}]
 echo ========================================================================
 echo   WinSheng Unattended Installer - Xiaomi Pad 6S Pro (SM8550 sheng)
 echo   Mode: {mode_label}
-echo   Target ESP=Part {esp_part}  Windows=Part {win_part}  Index={image_index}
+echo   Target ESP=Part {esp_part}  Stage=Part {stage_part}  Windows=Part {win_part}  Index={image_index}
 echo ========================================================================
 
 set "SRC="
@@ -121,14 +121,38 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     if exist "%%D:\\sources\\install.swm" set "SRC=%%D:"
     if exist "%%D:\\sources\\install.wim" set "SRC=%%D:"
 )
+if not defined SRC (
+    echo [INFO] Staging partition {stage_part} has no drive letter yet; setting GPT Basic Data GUID and assigning R:...
+    (
+      echo select disk 0
+      echo select partition {stage_part}
+      echo set id=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 override
+      echo rescan
+      echo select disk 0
+      echo select partition {stage_part}
+      echo assign letter=R
+    ) > X:\\dp_stage.txt
+    diskpart /s X:\\dp_stage.txt
+    ping -n 3 127.0.0.1 >nul
+    for %%D in (R C D E F G H I J K L M N O P Q S T U V W Y Z) do (
+        if exist "%%D:\\sources\\install.swm" set "SRC=%%D:"
+        if exist "%%D:\\sources\\install.wim" set "SRC=%%D:"
+    )
+)
 if not defined SRC goto :no_src
 echo [OK] Found installer media on %SRC%
 set "LOG=%SRC%\\winsheng_pe_install.log"
 echo === WinSheng PE Install Start (%TIME%) === > "%LOG%"
-echo MODE={mode} SRC=%SRC% ESP_PART={esp_part} WIN_PART={win_part} >> "%LOG%"
+echo MODE={mode} SRC=%SRC% ESP_PART={esp_part} STAGE_PART={stage_part} WIN_PART={win_part} >> "%LOG%"
 
 echo [0/6] Formatting Disk 0 Part {win_part} (WIN11 NTFS) and Part {esp_part} (WINESP FAT32)...
 (
+  echo select disk 0
+  echo select partition {win_part}
+  echo set id=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 override
+  echo select partition {esp_part}
+  echo set id=c12a7328-f81f-11d2-ba4b-00a0c93ec93b override
+  echo rescan
   echo select disk 0
   echo select partition {win_part}
   echo format fs=ntfs quick label=WIN11
@@ -417,6 +441,7 @@ def main() -> int:
     ap.add_argument("--mode", choices=["dual", "single"], required=True, help="dual (preserve Android+userdata) or single")
     ap.add_argument("--win-gb", type=int, default=64, help="Windows partition size in GB (dual-boot mode)")
     ap.add_argument("--esp-part", type=int, default=0, help="GPT partition number for WINESP (0=auto: 30 dual / 27 single)")
+    ap.add_argument("--stage-part", type=int, default=0, help="GPT partition number for WINSTAGE (0=auto: 31 dual / 28 single)")
     ap.add_argument("--win-part", type=int, default=0, help="GPT partition number for WIN11 (0=auto: 32 dual / 29 single)")
     ap.add_argument("--username", default="sheng", help="Windows local administrator username")
     ap.add_argument("--password", default="", help="Windows password (empty allowed for auto-logon)")
@@ -429,6 +454,7 @@ def main() -> int:
     args = ap.parse_args()
 
     esp_part = args.esp_part or (30 if args.mode == "dual" else 27)
+    stage_part = args.stage_part or (31 if args.mode == "dual" else 28)
     win_part = args.win_part or (32 if args.mode == "dual" else 29)
 
     repo_root = Path(__file__).resolve().parents[1]
@@ -442,10 +468,10 @@ def main() -> int:
 
     # 2. Generate WinShengPeInstall.cmd & winpeshl.ini
     pe_cmd_path = out_dir / "WinShengPeInstall.cmd"
-    pe_cmd_path.write_bytes(generate_pe_install_cmd(args.mode, esp_part, win_part, args.index).encode("ascii"))
+    pe_cmd_path.write_bytes(generate_pe_install_cmd(args.mode, esp_part, stage_part, win_part, args.index).encode("ascii"))
     winpeshl_path = out_dir / "winpeshl.ini"
     winpeshl_path.write_bytes(b"[LaunchApps]\r\n%SYSTEMDRIVE%\\Windows\\System32\\cmd.exe, \"/k X:\\WinShengPeInstall.cmd\"\r\n")
-    print(f"[OK] Generated {pe_cmd_path} (mode={args.mode}, ESP=part{esp_part}, WIN=part{win_part})")
+    print(f"[OK] Generated {pe_cmd_path} (mode={args.mode}, ESP=part{esp_part}, STAGE=part{stage_part}, WIN=part{win_part})")
 
     # 3. Copy WinSheng drivers, firmware, and WinShengInit.ps1
     ws_dir = out_dir / "WinSheng"
