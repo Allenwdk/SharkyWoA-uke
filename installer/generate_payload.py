@@ -284,22 +284,54 @@ def extract_and_split_iso(iso_path: Path, out_dir: Path) -> None:
         shutil.rmtree(mount_dir, ignore_errors=True)
 
 
+def build_fat32_stage_image(payload_dir: Path, stage_img: Path, size_mb: int = 6144) -> None:
+    """Create a FAT32 filesystem image containing payload_dir for high-speed `fastboot flash`."""
+    if stage_img.exists():
+        stage_img.unlink()
+    if sys.platform == "darwin":
+        # macOS native: hdiutil creates a clean FAT32 raw image with zero external deps
+        raw_tmp = stage_img.with_suffix(".dmg")
+        if raw_tmp.exists():
+            raw_tmp.unlink()
+        subprocess.check_call([
+            "hdiutil", "create", "-size", f"{size_mb}m", "-fs", "MS-DOS",
+            "-volname", "WINSTAGE", "-layout", "NONE", "-srcfolder", str(payload_dir),
+            "-format", "UDTO", "-ov", str(stage_img.with_suffix(""))
+        ])
+        cdr = stage_img.with_suffix(".cdr")
+        if cdr.is_file():
+            cdr.rename(stage_img)
+    else:
+        mkfs = shutil.which("mkfs.vfat") or shutil.which("mkfs.fat")
+        mcopy = shutil.which("mcopy")
+        if not mkfs or not mcopy:
+            raise FileNotFoundError("Install dosfstools and mtools (`sudo apt install dosfstools mtools`) to build winstage.img on Linux.")
+        with open(stage_img, "wb") as f:
+            f.truncate(size_mb * 1024 * 1024)
+        subprocess.check_call([mkfs, "-F", "32", "-n", "WINSTAGE", str(stage_img)])
+        for item in sorted(payload_dir.iterdir()):
+            subprocess.check_call([mcopy, "-i", str(stage_img), "-s", str(item), "::/"])
+    print(f"[OK] Built FAT32 staging image: {stage_img} ({stage_img.stat().st_size // (1024*1024)} MiB)")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate WinSheng unattended Windows 11 26H2 ARM64 installer payload")
     ap.add_argument("--mode", choices=["dual", "single"], required=True, help="dual (preserve Android+userdata) or single")
     ap.add_argument("--win-gb", type=int, default=64, help="Windows partition size in GB (dual-boot mode)")
     ap.add_argument("--esp-part", type=int, default=0, help="GPT partition number for WINESP (0=auto: 30 dual / 27 single)")
-    ap.add_argument("--win-part", type=int, default=0, help="GPT partition number for WIN11 (0=auto: 31 dual / 29 single)")
+    ap.add_argument("--win-part", type=int, default=0, help="GPT partition number for WIN11 (0=auto: 32 dual / 29 single)")
     ap.add_argument("--username", default="sheng", help="Windows local administrator username")
     ap.add_argument("--password", default="", help="Windows password (empty allowed for auto-logon)")
     ap.add_argument("--index", type=int, default=3, help="WIM image index (default 3 = Windows 11 Pro)")
     ap.add_argument("--iso", type=Path, default=None, help="Path to Windows 11 26H2 ARM64 ISO")
     ap.add_argument("--out", type=Path, required=True, help="Output payload directory")
     ap.add_argument("--skip-iso", action="store_true", help="Only generate scripts/unattend/driver bundle (dry-run or pre-extracted ISO)")
+    ap.add_argument("--build-stage-img", type=Path, default=None, help="Optional path to build FAT32 winstage.img for fastboot flash")
+    ap.add_argument("--stage-mb", type=int, default=6144, help="Size of winstage.img in MiB (default 6144)")
     args = ap.parse_args()
 
     esp_part = args.esp_part or (30 if args.mode == "dual" else 27)
-    win_part = args.win_part or (31 if args.mode == "dual" else 29)
+    win_part = args.win_part or (32 if args.mode == "dual" else 29)
 
     repo_root = Path(__file__).resolve().parents[1]
     out_dir = args.out.resolve()
@@ -338,6 +370,9 @@ def main() -> int:
             raise FileNotFoundError(f"Windows 11 26H2 ARM64 ISO not found: {args.iso}")
         extract_and_split_iso(args.iso, out_dir)
         inject_winpe_scripts(out_dir / "sources" / "boot.wim", pe_cmd_path, winpeshl_path)
+
+    if args.build_stage_img:
+        build_fat32_stage_image(out_dir, args.build_stage_img.resolve(), args.stage_mb)
 
     print(f"\n[OK] WinSheng payload ready at: {out_dir}")
     return 0

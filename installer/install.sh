@@ -122,6 +122,7 @@ echo "  Password    : $([[ -z "$WIN_PASS" ]] && echo '<empty / auto-logon>' || e
 echo "  ISO         : ${ISO_PATH:-<none>}"
 echo ""
 
+STAGE_IMG="$WORK_DIR/winstage.img"
 GEN_ARGS=(
   "$SCRIPT_DIR/generate_payload.py"
   --mode "$MODE"
@@ -129,23 +130,26 @@ GEN_ARGS=(
   --username "$WIN_USER"
   --password "$WIN_PASS"
   --index "$WIM_INDEX"
-  --out "$WORK_DIR"
+  --out "$WORK_DIR/payload"
 )
 if [[ -n "$ISO_PATH" ]]; then
   GEN_ARGS+=(--iso "$ISO_PATH")
 else
   GEN_ARGS+=(--skip-iso)
 fi
+if [[ "$SKIP_FLASH" == "0" ]]; then
+  GEN_ARGS+=(--build-stage-img "$STAGE_IMG" --stage-mb 6144)
+fi
 
 python3 "${GEN_ARGS[@]}"
 
 if [[ "$SKIP_FLASH" == "1" ]]; then
-  echo "[DRY-RUN] Payload generated at $WORK_DIR. Skipping device staging."
+  echo "[DRY-RUN] Payload generated at $WORK_DIR/payload. Skipping device staging."
   exit 0
 fi
 
 echo ""
-echo "[STEP 1/3] Waiting for Xiaomi Pad 6S Pro in Fastboot mode..."
+echo "[STEP 1/4] Waiting for Xiaomi Pad 6S Pro in Fastboot mode..."
 until fastboot devices | grep -q fastboot; do
   sleep 1
 done
@@ -161,30 +165,32 @@ if [[ ! -f "$DEBUG_LINUX_IMG" ]]; then
   exit 1
 fi
 
-echo "[STEP 2/3] Booting WinSheng staging Linux for safe GPT partitioning & FAT32 payload staging..."
-fastboot -s "$SERIAL" boot "$DEBUG_LINUX_IMG"
-for _ in $(seq 1 40); do
-  [[ -e /dev/cu.usbmodemshenglog1 || -e /dev/ttyACM0 ]] && break
-  sleep 0.5
-done
-SERIAL_DEV="/dev/cu.usbmodemshenglog1"
-[[ ! -e "$SERIAL_DEV" && -e /dev/ttyACM0 ]] && SERIAL_DEV="/dev/ttyACM0"
-if [[ ! -e "$SERIAL_DEV" ]]; then
-  echo "[ERROR] Staging Linux USB serial did not appear!"
-  exit 1
-fi
-echo "[OK] Connected to staging Linux on $SERIAL_DEV"
+if [[ "$MODE" == "dual" && "$REPARTITION" == "yes" ]]; then
+  echo "[STEP 2/4] Booting WinSheng staging Linux for safe Dual-Boot GPT shrink/create..."
+  echo "  Protected partitions 1..28 (xbl/abl/persist/modemst/super) will NEVER be touched."
+  fastboot -s "$SERIAL" boot "$DEBUG_LINUX_IMG"
+  for _ in $(seq 1 40); do
+    [[ -e /dev/cu.usbmodemshenglog1 || -e /dev/ttyACM0 ]] && break
+    sleep 0.5
+  done
+  SERIAL_DEV="/dev/cu.usbmodemshenglog1"
+  [[ ! -e "$SERIAL_DEV" && -e /dev/ttyACM0 ]] && SERIAL_DEV="/dev/ttyACM0"
+  if [[ ! -e "$SERIAL_DEV" ]]; then
+    echo "[ERROR] Staging Linux USB serial did not appear!"
+    exit 1
+  fi
+  echo "[OK] Connected to staging Linux on $SERIAL_DEV"
 
-python3 - "$SERIAL_DEV" "$MODE" "$REPARTITION" "$WIN_GB" << 'PY'
-import os, select, sys, termios, time
+  python3 - "$SERIAL_DEV" "$WIN_GB" << 'PY'
+import os, re, select, sys, termios, time
 
-dev, mode, repart, win_gb = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+dev, win_gb = sys.argv[1], int(sys.argv[2])
 fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
 attrs = termios.tcgetattr(fd)
 attrs[0] = 0; attrs[1] = 0; attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL; attrs[3] = 0
 termios.tcsetattr(fd, termios.TCSANOW, attrs)
 
-def run(cmd, marker, timeout=30.0):
+def run(cmd, marker, timeout=120.0):
     os.write(fd, (cmd + f"\necho {marker}_$?\n").encode())
     buf = ""
     end = time.time() + timeout
@@ -198,19 +204,62 @@ def run(cmd, marker, timeout=30.0):
 
 os.write(fd, b"\x03\n")
 time.sleep(0.3)
-run("stty -echo", "S0", 5)
-print(run("cat /proc/partitions | grep sda | tail -n 8", "P0", 10).strip())
+run("stty -echo && for i in $(seq 1 20); do mdev -s 2>/dev/null || true; [ -b /dev/sda29 ] && break; sleep 0.5; done", "S0", 15)
+info = run("cat /sys/block/sda/sda29/start /sys/block/sda/sda29/size /sys/block/sda/queue/logical_block_size", "I0", 10)
+nums = [int(x) for x in re.findall(r"\b\d+\b", info) if int(x) >= 512]
+assert len(nums) >= 3, f"Could not read sda29 geometry: {info}"
+u_start_512, u_size_512, lbs = nums[0], nums[1], nums[2]
+total_bytes = u_size_512 * 512
+esp_bytes   = 256 * 1024 * 1024
+stage_bytes = 6 * 1024 * 1024 * 1024
+win_bytes   = win_gb * 1024 * 1024 * 1024
+need_bytes  = esp_bytes + stage_bytes + win_bytes
+min_android = 16 * 1024 * 1024 * 1024
+assert total_bytes >= need_bytes + min_android, f"userdata too small ({total_bytes // (1024**3)} GiB) for {win_gb} GiB Windows + 16 GiB Android!"
 
-if mode == "dual" and repart == "yes":
-    # Safety check: verify sgdisk/parted is available and never touch protected partitions 1..28
-    out = run("which sgdisk parted resize2fs 2>&1 || true", "T0", 10)
-    print(out.strip())
+new_u_bytes = (total_bytes - need_bytes) & ~((1024 * 1024) - 1)
+new_u_mb = new_u_bytes // (1024 * 1024)
+print(f"[INFO] Shrinking Android userdata to {new_u_mb // 1024} GiB; creating winesp(256M) + winstage(6G) + win11({win_gb}G)...")
+
+# If userdata is ext4, shrink filesystem safely before resizing GPT
+fstype = run("blkid /dev/sda29 2>&1 || true", "FS", 10)
+if "ext4" in fstype:
+    print(run(f"e2fsck -fy /dev/sda29 && resize2fs /dev/sda29 {new_u_mb}M", "R2", 120).strip())
+
+# Repartition ONLY partitions >= 29 (never touch 1..28!)
+part_cmd = (
+    f"sgdisk -d 32 -d 31 -d 30 /dev/sda 2>/dev/null || true; "
+    f"sgdisk -d 29 /dev/sda && "
+    f"sgdisk -n 29:{u_start_512 * 512 // lbs}:+{new_u_mb}M -c 29:userdata /dev/sda && "
+    f"sgdisk -n 30:0:+256M -t 30:EF00 -c 30:winesp /dev/sda && "
+    f"sgdisk -n 31:0:+6144M -t 31:0700 -c 31:winstage /dev/sda && "
+    f"sgdisk -n 32:0:+{win_gb}G -t 32:0700 -c 32:win11 /dev/sda && "
+    f"sgdisk -p /dev/sda | tail -n 8 && sync"
+)
+out = run(part_cmd, "PT", 30)
+print(out.strip())
+assert "PT_0" in out, f"GPT repartition failed: {out}"
+print("[OK] Dual-Boot GPT updated cleanly! Rebooting to Fastboot so ABL refreshes GPT...")
+os.write(fd, b"reboot bootloader\n")
+time.sleep(0.5)
 os.close(fd)
 PY
 
-echo "[STEP 3/3] Booting WinSheng UEFI into unattended WinPE installer..."
+  until fastboot -s "$SERIAL" getvar product 2>&1 | grep -q "product:"; do
+    sleep 1
+  done
+else
+  echo "[STEP 2/4] Skipping GPT repartition (mode=$MODE, repartition=$REPARTITION)."
+fi
+
+TARGET_STAGE_PART="winstage"
+[[ "$MODE" == "single" ]] && TARGET_STAGE_PART="super"
+echo "[STEP 3/4] Flashing FAT32 WinPE staging image to '$TARGET_STAGE_PART' via Fastboot (USB 3.0)..."
+fastboot -s "$SERIAL" flash "$TARGET_STAGE_PART" "$STAGE_IMG"
+
+echo "[STEP 4/4] Booting WinSheng UEFI into unattended WinPE installer..."
 echo "  WinPE will automatically format target partitions, apply Windows 11 26H2,"
-echo "  inject all signed SM8550 ARM64 drivers + firmware, configure UEFI BCD,"
+echo "  inject all 12 signed SM8550 ARM64 drivers + UMDs + firmware, configure UEFI BCD,"
 echo "  and reboot directly into Windows 11 desktop!"
 fastboot -s "$SERIAL" boot "$UEFI_IMG"
 echo ""

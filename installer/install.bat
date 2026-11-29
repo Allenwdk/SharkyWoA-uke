@@ -20,11 +20,13 @@ if "%MODE_CHOICE%"=="" set "MODE_CHOICE=1"
 if "%MODE_CHOICE%"=="1" (
     set "MODE=dual"
     set "ESP_PART=30"
-    set "WIN_PART=31"
+    set "WIN_PART=32"
+    set "STAGE_PART=winstage"
 ) else (
     set "MODE=single"
     set "ESP_PART=27"
     set "WIN_PART=29"
+    set "STAGE_PART=super"
 )
 
 set "WIN_GB=64"
