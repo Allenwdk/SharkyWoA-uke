@@ -141,7 +141,7 @@ if [[ "$SKIP_FLASH" == "0" ]]; then
   GEN_ARGS+=(--build-stage-img "$STAGE_IMG" --stage-mb 0)
 fi
 
-python3 "${GEN_ARGS[@]}"
+WINSHENG_CLEAN_PAYLOAD_BEFORE_SPARSE=1 python3 "${GEN_ARGS[@]}"
 
 if [[ "$SKIP_FLASH" == "1" ]]; then
   echo "[DRY-RUN] Payload generated at $WORK_DIR/payload. Skipping device staging."
