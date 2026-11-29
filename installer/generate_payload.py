@@ -201,16 +201,22 @@ goto :eof
 :no_src
 echo [ERROR] Could not locate install.swm or install.wim on any volume!
 echo list volume | diskpart
+ping -n 11 127.0.0.1 >nul
+wpeutil reboot
 goto :eof
 
 :no_w
 echo [ERROR] Failed to prepare W: (WIN11 NTFS) partition {win_part}!
 type "%LOG%"
+ping -n 11 127.0.0.1 >nul
+wpeutil reboot
 goto :eof
 
 :dism_fail
 echo [ERROR] DISM Apply-Image failed!
 type "%LOG%"
+ping -n 11 127.0.0.1 >nul
+wpeutil reboot
 goto :eof
 """
     return script.replace("\r\n", "\n").replace("\n", "\r\n")
@@ -303,39 +309,100 @@ def extract_and_split_iso(iso_path: Path, out_dir: Path) -> None:
         shutil.rmtree(mount_dir, ignore_errors=True)
 
 
+def raw_to_android_sparse(src_path: Path, dst_path: Path, blk_sz: int = 4096, max_raw_blks: int = 16384) -> None:
+    """Convert raw FAT32 image to Android sparse image (0xED26FF3A) with <=64 MiB chunks (zero external deps)."""
+    import struct
+    file_sz = src_path.stat().st_size
+    total_blks = (file_sz + blk_sz - 1) // blk_sz
+    zero_blk = b"\x00" * blk_sz
+    chunks = 0
+    zero_run = 0
+    raw_buf = bytearray()
+
+    with open(src_path, "rb") as fin, open(dst_path, "wb") as fout:
+        fout.write(b"\x00" * 28)
+
+        def flush_raw() -> None:
+            nonlocal chunks
+            if not raw_buf:
+                return
+            nblks = len(raw_buf) // blk_sz
+            fout.write(struct.pack("<HHII", 0xCAC1, 0, nblks, 12 + len(raw_buf)))
+            fout.write(raw_buf)
+            raw_buf.clear()
+            chunks += 1
+
+        def flush_zero() -> None:
+            nonlocal chunks, zero_run
+            if not zero_run:
+                return
+            fout.write(struct.pack("<HHII", 0xCAC3, 0, zero_run, 12))
+            zero_run = 0
+            chunks += 1
+
+        slice_sz = 4 * 1024 * 1024
+        done = 0
+        while done < file_sz:
+            data = fin.read(slice_sz)
+            if not data:
+                break
+            if len(data) % blk_sz:
+                data += b"\x00" * (blk_sz - (len(data) % blk_sz))
+            if data == b"\x00" * len(data):
+                flush_raw()
+                zero_run += len(data) // blk_sz
+            else:
+                for off in range(0, len(data), blk_sz):
+                    blk = data[off:off + blk_sz]
+                    if blk == zero_blk:
+                        flush_raw()
+                        zero_run += 1
+                    else:
+                        flush_zero()
+                        raw_buf.extend(blk)
+                        if len(raw_buf) // blk_sz >= max_raw_blks:
+                            flush_raw()
+            done += len(data)
+        flush_raw()
+        flush_zero()
+
+        fout.seek(0)
+        fout.write(struct.pack("<IHHHHIIII", 0xED26FF3A, 1, 0, 28, 12, blk_sz, total_blks, chunks, 0))
+    print(f"[OK] Built Android sparse staging image: {dst_path} ({dst_path.stat().st_size // (1024*1024)} MiB, chunks={chunks})")
+
+
 def build_fat32_stage_image(payload_dir: Path, stage_img: Path, size_mb: int = 0) -> None:
-    """Create a FAT32 filesystem image containing payload_dir for high-speed `fastboot flash`."""
-    if stage_img.exists():
-        stage_img.unlink()
+    """Create a FAT32 Android-sparse image containing payload_dir for high-speed `fastboot flash -S 512M`."""
+    raw_img = stage_img.with_suffix(".raw.img")
+    for p in (stage_img, raw_img):
+        if p.exists():
+            p.unlink()
     total_bytes = sum(p.stat().st_size for p in payload_dir.rglob("*") if p.is_file())
     auto_mb = max(256, (total_bytes // (1024 * 1024)) + 512)
     if size_mb <= 0 or size_mb < auto_mb:
         size_mb = auto_mb
     print(f"[INFO] Building {size_mb} MiB FAT32 staging image (payload={total_bytes // (1024 * 1024)} MiB)...")
     if sys.platform == "darwin":
-        # macOS native: hdiutil creates a clean FAT32 raw image with zero external deps
-        raw_tmp = stage_img.with_suffix(".dmg")
-        if raw_tmp.exists():
-            raw_tmp.unlink()
         subprocess.check_call([
             "hdiutil", "create", "-size", f"{size_mb}m", "-fs", "MS-DOS",
             "-volname", "WINSTAGE", "-layout", "NONE", "-srcfolder", str(payload_dir),
-            "-format", "UDTO", "-ov", str(stage_img.with_suffix(""))
+            "-format", "UDTO", "-ov", str(raw_img.with_suffix(""))
         ])
-        cdr = stage_img.with_suffix(".cdr")
+        cdr = raw_img.with_suffix(".cdr")
         if cdr.is_file():
-            cdr.rename(stage_img)
+            cdr.rename(raw_img)
     else:
         mkfs = shutil.which("mkfs.vfat") or shutil.which("mkfs.fat")
         mcopy = shutil.which("mcopy")
         if not mkfs or not mcopy:
             raise FileNotFoundError("Install dosfstools and mtools (`sudo apt install dosfstools mtools`) to build winstage.img on Linux.")
-        with open(stage_img, "wb") as f:
+        with open(raw_img, "wb") as f:
             f.truncate(size_mb * 1024 * 1024)
-        subprocess.check_call([mkfs, "-F", "32", "-n", "WINSTAGE", str(stage_img)])
+        subprocess.check_call([mkfs, "-F", "32", "-n", "WINSTAGE", str(raw_img)])
         for item in sorted(payload_dir.iterdir()):
-            subprocess.check_call([mcopy, "-i", str(stage_img), "-s", str(item), "::/"])
-    print(f"[OK] Built FAT32 staging image: {stage_img} ({stage_img.stat().st_size // (1024*1024)} MiB)")
+            subprocess.check_call([mcopy, "-i", str(raw_img), "-s", str(item), "::/"])
+    raw_to_android_sparse(raw_img, stage_img)
+    raw_img.unlink(missing_ok=True)
 
 
 def main() -> int:
