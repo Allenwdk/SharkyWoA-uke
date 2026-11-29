@@ -259,9 +259,9 @@ def inject_winpe_scripts(boot_wim: Path, pe_cmd_path: Path, winpeshl_path: Path)
     wimlib = shutil.which("wimlib-imagex")
     if not wimlib:
         raise FileNotFoundError("wimlib-imagex not found! Install via 'brew install wimlib' (macOS) or 'apt install wimtools' (Linux).")
-    # Update index 2 (Windows Setup PE) and index 1 if present
+    # Update boot index (index 2 = Windows Setup PE, matching Microsoft boot.wim Boot Index)
     info = subprocess.check_output([wimlib, "info", str(boot_wim)], text=True)
-    indices = [2, 1] if "Image Count:            2" in info or "Index:                  2" in info else [1]
+    indices = [2] if "Image Count:            2" in info or "Index:                  2" in info else [1]
     for idx in indices:
         cmds = (
             f"add {pe_cmd_path} /WinShengPeInstall.cmd\n"
@@ -376,7 +376,10 @@ def raw_to_android_sparse(src_path: Path, dst_path: Path, blk_sz: int = 4096, ma
             nonlocal chunks, zero_run
             if not zero_run:
                 return
-            fout.write(struct.pack("<HHII", 0xCAC3, 0, zero_run, 12))
+            # MUST use CHUNK_TYPE_FILL (0xCAC2, fill_val=0) instead of DONT_CARE (0xCAC3)!
+            # DONT_CARE skips writing blocks on UFS, leaving stale garbage in zero-filled pages
+            # of BCD, boot.sdi, boot.wim, and FAT32 tables.
+            fout.write(struct.pack("<HHIII", 0xCAC2, 0, zero_run, 16, 0))
             zero_run = 0
             chunks += 1
 
