@@ -243,8 +243,27 @@ def extract_and_split_iso(iso_path: Path, out_dir: Path) -> None:
     mounted = False
     try:
         if sys.platform == "darwin":
-            subprocess.check_call(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", str(mount_dir), str(iso_path)])
-            mounted = True
+            # Reuse existing mountpoint if the user already has this ISO mounted in macOS Finder
+            import plistlib
+            existing_mp = None
+            try:
+                p_out = subprocess.check_output(["hdiutil", "info", "-plist"])
+                info = plistlib.loads(p_out)
+                iso_real = str(iso_path.resolve())
+                for img in info.get("images", []):
+                    if str(Path(img.get("image-path", "")).resolve()) == iso_real:
+                        for ent in img.get("system-entities", []):
+                            if ent.get("mount-point"):
+                                existing_mp = Path(ent["mount-point"])
+                                break
+            except Exception:
+                pass
+            if existing_mp and existing_mp.is_dir():
+                print(f"[INFO] Reusing already-mounted ISO at {existing_mp}")
+                mount_dir = existing_mp
+            else:
+                subprocess.check_call(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", str(mount_dir), str(iso_path)])
+                mounted = True
         else:
             subprocess.check_call(["mount", "-o", "loop,ro", str(iso_path), str(mount_dir)])
             mounted = True
@@ -284,10 +303,15 @@ def extract_and_split_iso(iso_path: Path, out_dir: Path) -> None:
         shutil.rmtree(mount_dir, ignore_errors=True)
 
 
-def build_fat32_stage_image(payload_dir: Path, stage_img: Path, size_mb: int = 6144) -> None:
+def build_fat32_stage_image(payload_dir: Path, stage_img: Path, size_mb: int = 0) -> None:
     """Create a FAT32 filesystem image containing payload_dir for high-speed `fastboot flash`."""
     if stage_img.exists():
         stage_img.unlink()
+    total_bytes = sum(p.stat().st_size for p in payload_dir.rglob("*") if p.is_file())
+    auto_mb = max(256, (total_bytes // (1024 * 1024)) + 512)
+    if size_mb <= 0 or size_mb < auto_mb:
+        size_mb = auto_mb
+    print(f"[INFO] Building {size_mb} MiB FAT32 staging image (payload={total_bytes // (1024 * 1024)} MiB)...")
     if sys.platform == "darwin":
         # macOS native: hdiutil creates a clean FAT32 raw image with zero external deps
         raw_tmp = stage_img.with_suffix(".dmg")

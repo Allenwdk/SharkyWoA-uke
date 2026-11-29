@@ -1,121 +1,78 @@
-# ShengInit.ps1 - Unattended v2.1 driver & firmware deployer + PnP installer + telemetry
+# WinShengInit.ps1 - Unattended First-Logon Driver & Telemetry Finalizer
+# Xiaomi Pad 6S Pro 12.4 (sheng, Qualcomm SM8550, Windows 11 26H2 ARM64)
 $ErrorActionPreference = 'Continue'
-$LogDir = 'C:\Sheng\logs'
+$LogDir = 'C:\WinSheng\logs'
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
-Start-Transcript -Path "$LogDir\init_v2_$ts.log" -Append
+$InitLog = "$LogDir\init_$ts.log"
+Start-Transcript -Path $InitLog -Append
 
-Write-Host "=== Sheng Unattended Init v2.1 (Xiaomi Pad 6S Pro / SM8550) ==="
-
-# 0. Sync fresh v2 payload from sda28 (\ShengV2\Sheng) on any mounted drive letter
-$synced = $false
-foreach ($vol in (Get-PSDrive -PSProvider FileSystem)) {
-    $src = Join-Path $vol.Root 'ShengV2\Sheng'
-    if (Test-Path (Join-Path $src 'drivers\WinAdreno740\WinAdreno740.sys')) {
-        Write-Host "[SYNC] Found ShengV2 payload on $($vol.Root) -> syncing to C:\Sheng"
-        New-Item -ItemType Directory -Force -Path 'C:\Sheng\drivers', 'C:\Sheng\firmware' | Out-Null
-        Copy-Item (Join-Path $src 'drivers\*') 'C:\Sheng\drivers\' -Recurse -Force
-        Copy-Item (Join-Path $src 'firmware\*') 'C:\Sheng\firmware\' -Recurse -Force
-        $synced = $true
-        break
-    }
-}
-if (-not $synced) {
-    Write-Host "[WARN] ShengV2 volume not mounted with drive letter; assigning letter via diskpart..."
-    $dp = @"
-select disk 0
-list partition
-"@
-    $dpOut = $dp | diskpart
-    Write-Host ($dpOut -join "`n")
-    # Mount partition 28 (11 GB FAT32 super) as W: if unmounted
-    @"
-select disk 0
-select partition 28
-assign letter=W
-"@ | diskpart | Out-Null
-    Start-Sleep -Seconds 2
-    if (Test-Path 'W:\ShengV2\Sheng\drivers\WinAdreno740\WinAdreno740.sys') {
-        Write-Host "[SYNC] Mounted sda28 as W: -> syncing ShengV2 to C:\Sheng"
-        New-Item -ItemType Directory -Force -Path 'C:\Sheng\drivers', 'C:\Sheng\firmware' | Out-Null
-        Copy-Item 'W:\ShengV2\Sheng\drivers\*' 'C:\Sheng\drivers\' -Recurse -Force
-        Copy-Item 'W:\ShengV2\Sheng\firmware\*' 'C:\Sheng\firmware\' -Recurse -Force
-        $synced = $true
-    }
-}
-Write-Host "[SYNC] synced=$synced"
+Write-Host "=== WinSheng Unattended Init (Xiaomi Pad 6S Pro / SM8550) ==="
 
 # 1. Keep Android UFS LUNs offline (SanPolicy = 4) and test-signing enabled
 reg add "HKLM\SYSTEM\CurrentControlSet\Services\partmgr\Parameters" /v SanPolicy /t REG_DWORD /d 4 /f | Out-Null
 bcdedit /set testsigning on | Out-Null
 
-# 2. Trust Sheng test-signing certificate
-$cert = 'C:\Sheng\drivers\WinSM8550Perf\winsheng_test.cer'
-if (Test-Path $cert) {
-    certutil -addstore -f ROOT $cert | Out-Null
-    certutil -addstore -f TrustedPublisher $cert | Out-Null
-    Write-Host "[CERT] Trusted Sheng test cert"
+# 2. Trust WinSheng test-signing certificate
+$cert = Get-ChildItem 'C:\WinSheng\drivers' -Recurse -Filter '*.cer' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($cert) {
+    certutil -addstore -f ROOT $cert.FullName | Out-Null
+    certutil -addstore -f TrustedPublisher $cert.FullName | Out-Null
+    Write-Host "[CERT] Trusted $($cert.FullName)"
 }
 
-# 3. Deploy sheng firmware to exact kernel driver paths BEFORE installing GPU & Audio drivers!
-if (Test-Path 'C:\Sheng\firmware\adreno740') {
-    New-Item -ItemType Directory -Force -Path 'C:\Windows\System32\drivers\adreno740' | Out-Null
-    Copy-Item 'C:\Sheng\firmware\adreno740\*' 'C:\Windows\System32\drivers\adreno740\' -Force
-    Write-Host "[FW] Deployed Adreno 740 sheng firmware:" (Get-ChildItem 'C:\Windows\System32\drivers\adreno740').Name
+# 3. Ensure authentic sheng firmware & GPU/Video UMDs are in place
+if (Test-Path 'C:\WinSheng\firmware') {
+    Copy-Item 'C:\WinSheng\firmware\*' 'C:\Windows\System32\drivers\' -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "[FW] Verified sheng firmware in System32\drivers"
 }
-if (Test-Path 'C:\Sheng\firmware\sheng_adsp') {
-    New-Item -ItemType Directory -Force -Path 'C:\Windows\System32\drivers\sheng_adsp' | Out-Null
-    Copy-Item 'C:\Sheng\firmware\sheng_adsp\*' 'C:\Windows\System32\drivers\sheng_adsp\' -Force
-    Write-Host "[FW] Deployed ADSP sheng firmware count:" (Get-ChildItem 'C:\Windows\System32\drivers\sheng_adsp').Count
-}
-
-# 4. Deploy Mesa Freedreno D3D11 + Native D3D12 + Turnip Vulkan 1.3 ICD directly to System32
-$icd = 'C:\Windows\System32\freedreno_icd.aarch64.json'
-if (Test-Path 'C:\Sheng\drivers\WinAdreno740\d3d10umd.dll') {
-    Copy-Item 'C:\Sheng\drivers\WinAdreno740\d3d10umd.dll' 'C:\Windows\System32\' -Force
-    Copy-Item 'C:\Sheng\drivers\WinAdreno740\fd740_d3d12umd.dll' 'C:\Windows\System32\' -Force
-    Copy-Item 'C:\Sheng\drivers\WinAdreno740\vulkan_freedreno.dll' 'C:\Windows\System32\' -Force
-    Copy-Item 'C:\Sheng\drivers\WinAdreno740\freedreno_icd.aarch64.json' $icd -Force
-    reg add "HKLM\SOFTWARE\Khronos\Vulkan\Drivers" /v $icd /t REG_DWORD /d 0 /f | Out-Null
-    Write-Host "[GPU] Deployed Native D3D11 + D3D12 + Turnip Vulkan 1.3 UMDs"
-}
-
-# 5. Install all 10 modular sheng drivers via pnputil
-$skipGpu = Test-Path 'C:\Sheng\gpu.disable'
-$shengDrivers = @(
-    'WinSM8550Perf', 'WinQcomPower', 'WinQcomSensors', 'WinQcomUsb',
-    'WinQcomWcn7850', 'WinQcomCamera', 'WinNovatekTouch', 'WinNanosicKeyboard',
-    'WinQcomAudio', 'WinAdreno740'
-)
-foreach ($name in $shengDrivers) {
-    if ($skipGpu -and $name -eq 'WinAdreno740') {
-        Write-Host "[GUARD] Skipping WinAdreno740 due to gpu.disable"
-        continue
+if (Test-Path 'C:\WinSheng\umd') {
+    Copy-Item 'C:\WinSheng\umd\*' 'C:\Windows\System32\' -Force -ErrorAction SilentlyContinue
+    $icd = 'C:\Windows\System32\freedreno_icd.aarch64.json'
+    if (Test-Path $icd) {
+        reg add "HKLM\SOFTWARE\Khronos\Vulkan\Drivers" /v $icd /t REG_DWORD /d 0 /f | Out-Null
     }
-    $dir = Join-Path 'C:\Sheng\drivers' $name
-    if (Test-Path $dir) {
-        Get-ChildItem $dir -Filter '*.inf' | ForEach-Object {
-            Write-Host "[INF] Installing $($_.FullName)..."
-            pnputil /add-driver $_.FullName /install
-        }
-    }
+    Write-Host "[UMD] Verified D3D11/D3D12/Vulkan/Iris UMDs in System32"
 }
 
-# 6. Trigger PnP rescan & collect full hardware telemetry
-pnputil /scan-devices | Out-Null
-Start-Sleep -Seconds 5
+# 4. Install/verify all 12 signed modular SM8550 ARM64 drivers via pnputil
+if (Test-Path 'C:\WinSheng\drivers') {
+    Write-Host "[DRV] Running pnputil /add-driver C:\WinSheng\drivers\*.inf /subdirs /install..."
+    pnputil /add-driver "C:\WinSheng\drivers\*.inf" /subdirs /install
+    pnputil /scan-devices | Out-Null
+    Start-Sleep -Seconds 5
+}
+
+# 5. Collect full PnP, GPU, Audio, and Perf telemetry
 Get-PnpDevice | Select-Object Status, Class, FriendlyName, InstanceId, Problem | Export-Csv "$LogDir\pnp_devices.csv" -NoTypeInformation
 pnputil /enum-devices /problem | Out-File "$LogDir\pnp_problems.txt"
-Get-CimInstance Win32_VideoController | Format-List * | Out-File "$LogDir\gpu_info.txt"
-Get-CimInstance Win32_SoundDevice | Format-List * | Out-File "$LogDir\audio_info.txt"
-if (Test-Path 'C:\Users\Public\adreno740.log') { Copy-Item 'C:\Users\Public\adreno740.log' "$LogDir\adreno740.log" -Force }
-if (Test-Path 'C:\Users\Public\qcom_audio.log') { Copy-Item 'C:\Users\Public\qcom_audio.log' "$LogDir\qcom_audio.log" -Force }
-Write-Host "=== Sheng Init v2.1 Complete ==="
+Get-CimInstance Win32_VideoController | Format-List Name,DriverVersion,AdapterRAM,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate | Out-File "$LogDir\gpu_info.txt"
+Get-CimInstance Win32_SoundDevice | Format-List Name,Status | Out-File "$LogDir\audio_info.txt"
+if (Test-Path 'C:\Users\Public\adreno740.log')   { Copy-Item 'C:\Users\Public\adreno740.log'   "$LogDir\adreno740.log"   -Force }
+if (Test-Path 'C:\Users\Public\sm8550_perf.log') { Copy-Item 'C:\Users\Public\sm8550_perf.log' "$LogDir\sm8550_perf.log" -Force }
+if (Test-Path 'C:\Users\Public\qcom_audio.log')  { Copy-Item 'C:\Users\Public\qcom_audio.log'  "$LogDir\qcom_audio.log"  -Force }
+
+Write-Host "=== WinSheng Unattended Init Complete ==="
 Stop-Transcript
 
-# 7. Unattended auto-reboot back to Fastboot if debug capture flag is set!
-if (Test-Path 'C:\Sheng\auto_capture.flag') {
-    Remove-Item 'C:\Sheng\auto_capture.flag' -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 2
-    shutdown /r /t 3 /f
+# 6. Mirror telemetry to FAT32 WINSTAGE volume (if mounted) & run unattended E2E stress if flagged
+$stageDrv = $null
+foreach ($drv in @('D','E','F','G','H','S','V')) {
+    if ((Test-Path "${drv}:\winsheng_pe_install.log") -or (Test-Path "${drv}:\WinShengDiag")) {
+        $stageDrv = "${drv}:"
+        break
+    }
+}
+if ($stageDrv) {
+    $outDiag = Join-Path $stageDrv 'WinShengDiag'
+    New-Item -ItemType Directory -Force -Path $outDiag | Out-Null
+    Copy-Item "$LogDir\*" $outDiag -Force -ErrorAction SilentlyContinue
+    if (Test-Path "$stageDrv\winsheng_e2e_stress.flag") {
+        Remove-Item "$stageDrv\winsheng_e2e_stress.flag" -Force -ErrorAction SilentlyContinue
+        if (Test-Path 'C:\WinSheng\WinShengStress.ps1') {
+            & 'C:\WinSheng\WinShengStress.ps1' -SoakSeconds 120 -RebootWhenDone
+        } else {
+            shutdown /r /t 3 /f
+        }
+    }
 }

@@ -138,7 +138,7 @@ else
   GEN_ARGS+=(--skip-iso)
 fi
 if [[ "$SKIP_FLASH" == "0" ]]; then
-  GEN_ARGS+=(--build-stage-img "$STAGE_IMG" --stage-mb 6144)
+  GEN_ARGS+=(--build-stage-img "$STAGE_IMG" --stage-mb 0)
 fi
 
 python3 "${GEN_ARGS[@]}"
@@ -211,7 +211,7 @@ assert len(nums) >= 3, f"Could not read sda29 geometry: {info}"
 u_start_512, u_size_512, lbs = nums[0], nums[1], nums[2]
 total_bytes = u_size_512 * 512
 esp_bytes   = 256 * 1024 * 1024
-stage_bytes = 6 * 1024 * 1024 * 1024
+stage_bytes = 9 * 1024 * 1024 * 1024
 win_bytes   = win_gb * 1024 * 1024 * 1024
 need_bytes  = esp_bytes + stage_bytes + win_bytes
 min_android = 16 * 1024 * 1024 * 1024
@@ -232,7 +232,7 @@ part_cmd = (
     f"sgdisk -d 29 /dev/sda && "
     f"sgdisk -n 29:{u_start_512 * 512 // lbs}:+{new_u_mb}M -c 29:userdata /dev/sda && "
     f"sgdisk -n 30:0:+256M -t 30:EF00 -c 30:winesp /dev/sda && "
-    f"sgdisk -n 31:0:+6144M -t 31:0700 -c 31:winstage /dev/sda && "
+    f"sgdisk -n 31:0:+9216M -t 31:0700 -c 31:winstage /dev/sda && "
     f"sgdisk -n 32:0:+{win_gb}G -t 32:0700 -c 32:win11 /dev/sda && "
     f"sgdisk -p /dev/sda | tail -n 8 && sync"
 )
