@@ -23,14 +23,22 @@ $ErrorActionPreference = 'Continue'
 $LogDir = 'C:\WinSheng\logs'
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $Report = Join-Path $LogDir 'stress_report.txt'
+$DiagDir = $null
+foreach ($drv in @('D','E','F','G','H','S','V')) {
+    if (Test-Path "${drv}:\WinShengDiag") { $DiagDir = "${drv}:\WinShengDiag"; break }
+}
+$DiagReport = if ($DiagDir) { Join-Path $DiagDir 'stress_report.txt' } else { $null }
 $FailCount = 0
 
 function Log([string]$Msg) {
     $line = "[$(Get-Date -Format 'HH:mm:ss')] $Msg"
-    $line | Tee-Object -FilePath $Report -Append
+    Add-Content -Path $Report -Value $line -ErrorAction SilentlyContinue
+    if ($DiagReport) { Add-Content -Path $DiagReport -Value $line -ErrorAction SilentlyContinue }
+    Write-Output $line
 }
 
 "==== WinSheng Release-Grade Verification & Stress Suite ====" | Set-Content -Path $Report
+if ($DiagReport) { "==== WinSheng Release-Grade Verification & Stress Suite ====" | Set-Content -Path $DiagReport }
 Log "Start: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') | OS: $((Get-CimInstance Win32_OperatingSystem).Caption) Build $((Get-CimInstance Win32_OperatingSystem).BuildNumber)"
 $ramGiB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB, 2)
 Log "Visible Physical RAM: $ramGiB GiB"
@@ -87,17 +95,19 @@ if (Test-Path $perfLog) {
     Log "Perf (pre-load): $(Get-Content $perfLog -Tail 2 | Out-String)"
 }
 
-# Launch 6 CPU burn jobs + periodic Wi-Fi ping/HTTP check
-$jobs = @()
-for ($i = 0; $i -lt 6; $i++) {
-    $jobs += Start-Job -ScriptBlock {
-        param($sec)
-        $sw = [Diagnostics.Stopwatch]::StartNew()
+# Launch 4 lightweight .NET CPU worker threads (avoids 6x PowerShell VM memory overhead)
+$endAt = [DateTime]::UtcNow.AddSeconds($SoakSeconds)
+$runspaces = @()
+for ($i = 0; $i -lt 4; $i++) {
+    $ps = [PowerShell]::Create()
+    $null = $ps.AddScript({
+        param($until)
         $x = 1.0001
-        while ($sw.Elapsed.TotalSeconds -lt $sec) {
-            for ($k = 0; $k -lt 50000; $k++) { $x = [math]::Sqrt($x * $x + 1.0) }
+        while ([DateTime]::UtcNow -lt $until) {
+            for ($k = 0; $k -lt 100000; $k++) { $x = [math]::Sqrt($x * $x + 1.0) }
         }
-    } -ArgumentList $SoakSeconds
+    }).AddArgument($endAt)
+    $runspaces += [PSCustomObject]@{ PS = $ps; Handle = $ps.BeginInvoke() }
 }
 
 $swMain = [Diagnostics.Stopwatch]::StartNew()
@@ -109,7 +119,9 @@ while ($swMain.Elapsed.TotalSeconds -lt $SoakSeconds) {
     $pTail = if (Test-Path $perfLog) { (Get-Content $perfLog -Tail 1) } else { "no perf log" }
     Log "Soak $([int]$swMain.Elapsed.TotalSeconds)/${SoakSeconds}s | WiFi=$wifiOk/$wifiTry | $pTail"
 }
-$jobs | Wait-Job | Remove-Job -Force
+foreach ($r in $runspaces) {
+    try { $null = $r.PS.EndInvoke($r.Handle); $r.PS.Dispose() } catch {}
+}
 
 # 5. Post-Soak Final Audit
 Log "--- [5/5] Post-Soak Final Audit ---"
