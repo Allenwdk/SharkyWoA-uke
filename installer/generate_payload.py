@@ -110,6 +110,14 @@ echo   Mode: {mode_label}
 echo   Target ESP=Part {esp_part}  Stage=Part {stage_part}  Windows=Part {win_part}  Index={image_index}
 echo ========================================================================
 
+set "UFS_DISK="
+echo list disk | diskpart > X:\\dp_disks.txt
+for /f "tokens=2,4,5" %%A in ('findstr /R /C:"Disk [0-9]" X:\\dp_disks.txt') do (
+    if /I "%%C"=="GB" if %%B GEQ 50 set "UFS_DISK=%%A"
+)
+if not defined UFS_DISK set "UFS_DISK=0"
+echo [INFO] Detected UFS LUN0 (>50 GB) as Disk %UFS_DISK%
+
 set "SRC="
 for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     if exist "%%D:\\WinShengPeDrivers.cmd" if exist "%%D:\\WinShengPeDrivers.id" (
@@ -122,13 +130,13 @@ for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
     if exist "%%D:\\sources\\install.wim" set "SRC=%%D:"
 )
 if not defined SRC (
-    echo [INFO] Staging partition {stage_part} has no drive letter yet; setting GPT Basic Data GUID and assigning R:...
+    echo [INFO] Staging partition {stage_part} on Disk %UFS_DISK% has no drive letter yet; setting GPT Basic Data GUID and assigning R:...
     (
-      echo select disk 0
+      echo select disk %UFS_DISK%
       echo select partition {stage_part}
       echo set id=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 override
       echo rescan
-      echo select disk 0
+      echo select disk %UFS_DISK%
       echo select partition {stage_part}
       echo assign letter=R
     ) > X:\\dp_stage.txt
@@ -143,17 +151,18 @@ if not defined SRC goto :no_src
 echo [OK] Found installer media on %SRC%
 set "LOG=%SRC%\\winsheng_pe_install.log"
 echo === WinSheng PE Install Start (%TIME%) === > "%LOG%"
-echo MODE={mode} SRC=%SRC% ESP_PART={esp_part} STAGE_PART={stage_part} WIN_PART={win_part} >> "%LOG%"
+echo MODE={mode} UFS_DISK=%UFS_DISK% SRC=%SRC% ESP_PART={esp_part} STAGE_PART={stage_part} WIN_PART={win_part} >> "%LOG%"
+type X:\\dp_disks.txt >> "%LOG%" 2>&1
 
-echo [0/6] Formatting Disk 0 Part {win_part} (WIN11 NTFS) and Part {esp_part} (WINESP FAT32)...
+echo [0/6] Formatting Disk %UFS_DISK% Part {win_part} (WIN11 NTFS) and Part {esp_part} (WINESP FAT32)...
 (
-  echo select disk 0
+  echo select disk %UFS_DISK%
   echo select partition {win_part}
   echo set id=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7 override
   echo select partition {esp_part}
   echo set id=c12a7328-f81f-11d2-ba4b-00a0c93ec93b override
   echo rescan
-  echo select disk 0
+  echo select disk %UFS_DISK%
   echo select partition {win_part}
   echo format fs=ntfs quick label=WIN11
   echo assign letter=W
@@ -298,15 +307,22 @@ def extract_and_split_iso(iso_path: Path, out_dir: Path) -> None:
             subprocess.check_call(["mount", "-o", "loop,ro", str(iso_path), str(mount_dir)])
             mounted = True
 
-        # Copy UEFI boot files (boot/, efi/, bootmgr.efi)
+        # Copy UEFI boot files (boot/, efi/, bootmgr.efi) and make them writable
         for name in ("boot", "efi"):
             s = mount_dir / name
             if s.is_dir():
-                shutil.copytree(s, out_dir / name, dirs_exist_ok=True)
+                dst = out_dir / name
+                shutil.copytree(s, dst, dirs_exist_ok=True)
+                for p in [dst, *dst.rglob("*")]:
+                    try:
+                        os.chmod(p, 0o755 if p.is_dir() else 0o644)
+                    except OSError:
+                        pass
         for name in ("bootmgr.efi",):
             s = mount_dir / name
             if s.is_file():
                 shutil.copy2(s, out_dir / name)
+                os.chmod(out_dir / name, 0o644)
 
         # Copy boot.wim
         iso_boot_wim = mount_dir / "sources" / "boot.wim"
@@ -432,6 +448,9 @@ def build_fat32_stage_image(payload_dir: Path, stage_img: Path, size_mb: int = 0
     bps = int.from_bytes(bpb[11:13], "little")
     if bps != 4096:
         raise RuntimeError(f"Expected 4096-byte FAT32 sectors for UFS 4.0, got {bps}")
+    # Free payload_dir disk space before sparse conversion if requested
+    if os.environ.get("WINSHENG_CLEAN_PAYLOAD_BEFORE_SPARSE") == "1":
+        shutil.rmtree(payload_dir, ignore_errors=True)
     raw_to_android_sparse(raw_img, stage_img)
     raw_img.unlink(missing_ok=True)
 
