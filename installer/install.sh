@@ -190,6 +190,13 @@ TARGET_STAGE_PART="winstage"
 echo "[STEP 3/4] Flashing sparse FAT32 WinPE staging image to '$TARGET_STAGE_PART' via Fastboot (USB 3.0)..."
 fastboot -s "$SERIAL" flash -S 512M "$TARGET_STAGE_PART" "$STAGE_IMG"
 
+echo "[STEP 3b/4] Rebooting Fastboot cleanly to flush ABL download buffer before booting UEFI..."
+fastboot -s "$SERIAL" reboot bootloader
+sleep 4
+until fastboot -s "$SERIAL" getvar product 2>&1 | grep -q "product:"; do
+  sleep 1
+done
+
 echo "[STEP 4/4] Booting WinSheng UEFI into unattended WinPE installer..."
 echo "  WinPE will automatically format target partitions, apply Windows 11 26H2,"
 echo "  inject all 12 signed SM8550 ARM64 drivers + UMDs + firmware, configure UEFI BCD,"
