@@ -122,6 +122,20 @@ if "%MODE%"=="dual" if /i not "%REPART%"=="n" (
     timeout /t 5 /nobreak >nul
 )
 
+echo [3c/4] Building & flashing 4K-sector FAT32 staging image to '%STAGE_PART%'...
+if exist "%WORK_DIR%\winstage.img" del /f /q "%WORK_DIR%\winstage.img"
+where python >nul 2>&1
+if not errorlevel 1 (
+    python "%SCRIPT_DIR%generate_payload.py" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --out "%WORK_DIR%" --skip-iso --build-stage-img "%WORK_DIR%\winstage.img" --stage-mb 0
+    if not errorlevel 1 (
+        python "%SCRIPT_DIR%flash_raw_sparse.py" --partition "%STAGE_PART%" --image "%WORK_DIR%\winstage.img"
+        if errorlevel 1 ( echo [ERROR] Failed to flash '%STAGE_PART%'! & pause & exit /b 1 )
+        del /f /q "%WORK_DIR%\winstage.img"
+        fastboot reboot bootloader
+        timeout /t 5 /nobreak >nul
+    )
+)
+
 echo [4/4] Booting WinSheng UEFI into unattended WinPE installer...
 fastboot boot "%REPO_ROOT%\dist\UEFI-sheng.img"
 echo.
