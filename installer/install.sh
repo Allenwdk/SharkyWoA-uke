@@ -7,7 +7,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 UEFI_IMG="${UEFI_IMG:-$REPO_ROOT/dist/UEFI-sheng.img}"
-DEBUG_LINUX_IMG="${DEBUG_LINUX_IMG:-$REPO_ROOT/dist/sheng-debug-linux-v2.img}"
 WORK_DIR="${WORK_DIR:-$REPO_ROOT/out_installer}"
 
 MODE=""
@@ -116,7 +115,7 @@ fi
 echo ""
 echo "Configuration Summary:"
 echo "  Mode        : $MODE"
-[[ "$MODE" == "dual" ]] && echo "  Repartition : $REPARTITION (Windows = ${WIN_GB} GB, ESP = 256 MiB)"
+[[ "$MODE" == "dual" ]] && echo "  Repartition : $REPARTITION (Windows = ${WIN_GB} GB, ESP = 300 MiB)"
 echo "  Username    : $WIN_USER"
 echo "  Password    : $([[ -z "$WIN_PASS" ]] && echo '<empty / auto-logon>' || echo '********')"
 echo "  ISO         : ${ISO_PATH:-<none>}"
@@ -158,10 +157,6 @@ echo "[OK] Detected fastboot device: $SERIAL"
 
 if [[ ! -f "$UEFI_IMG" ]]; then
   echo "[ERROR] Missing UEFI image: $UEFI_IMG"
-  exit 1
-fi
-if [[ ! -f "$DEBUG_LINUX_IMG" ]]; then
-  echo "[ERROR] Missing staging Linux kernel: $DEBUG_LINUX_IMG"
   exit 1
 fi
 
