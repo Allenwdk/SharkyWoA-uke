@@ -455,18 +455,32 @@ def build_fat32_stage_image(payload_dir: Path, stage_img: Path, size_mb: int = 0
     subprocess.check_call([mkfs, "-F", "32", "-S", "4096", "-s", "8", "-n", "WINSTAGE", str(raw_img)])
     env = os.environ.copy()
     env["MTOOLS_SKIP_CHECK"] = "1"
+    clean_src = os.environ.get("WINSHENG_CLEAN_PAYLOAD_BEFORE_SPARSE") == "1"
+    mmd = shutil.which("mmd") or ("/opt/homebrew/bin/mmd" if Path("/opt/homebrew/bin/mmd").is_file() else None)
     for item in sorted(payload_dir.iterdir()):
-        subprocess.check_call([mcopy, "-i", str(raw_img), "-s", str(item), "::/"], env=env)
+        if clean_src and item.is_dir() and item.name.lower() == "sources" and mmd:
+            # Copy large WIM/SWM files one-by-one and delete each source file immediately to halve peak disk usage
+            subprocess.check_call([mmd, "-i", str(raw_img), "::/sources"], env=env)
+            for f in sorted(item.iterdir()):
+                subprocess.check_call([mcopy, "-i", str(raw_img), "-s", str(f), "::/sources/"], env=env)
+                if f.is_file():
+                    f.unlink(missing_ok=True)
+        else:
+            subprocess.check_call([mcopy, "-i", str(raw_img), "-s", str(item), "::/"], env=env)
     with open(raw_img, "rb") as f:
         bpb = f.read(512)
     bps = int.from_bytes(bpb[11:13], "little")
     if bps != 4096:
         raise RuntimeError(f"Expected 4096-byte FAT32 sectors for UFS 4.0, got {bps}")
-    # Free payload_dir disk space before sparse conversion if requested
-    if os.environ.get("WINSHENG_CLEAN_PAYLOAD_BEFORE_SPARSE") == "1":
+    if clean_src:
         shutil.rmtree(payload_dir, ignore_errors=True)
-    raw_to_android_sparse(raw_img, stage_img)
-    raw_img.unlink(missing_ok=True)
+    free_bytes = shutil.disk_usage(stage_img.parent).free
+    if free_bytes < raw_img.stat().st_size + (1024 * 1024 * 1024):
+        print(f"[INFO] Low host disk space ({free_bytes // (1024**3)} GiB free); keeping 4K-sector raw FAT32 for 'fastboot flash -S 512M'.")
+        raw_img.replace(stage_img)
+    else:
+        raw_to_android_sparse(raw_img, stage_img)
+        raw_img.unlink(missing_ok=True)
 
 
 def main() -> int:

@@ -169,10 +169,17 @@ if [[ "$MODE" == "dual" && "$REPARTITION" == "yes" ]]; then
   echo "[STEP 2/4] Booting WinSheng staging Linux for safe Dual-Boot GPT shrink/create..."
   echo "  Protected partitions 1..28 (xbl/abl/persist/modemst/super) will NEVER be touched."
   fastboot -s "$SERIAL" boot "$DEBUG_LINUX_IMG"
-  for _ in $(seq 1 40); do
+  for _ in $(seq 1 20); do
     [[ -e /dev/cu.usbmodemshenglog1 || -e /dev/ttyACM0 ]] && break
     sleep 0.5
   done
+  if [[ ! -e /dev/cu.usbmodemshenglog1 && ! -e /dev/ttyACM0 && -x /tmp/usb_reenum ]]; then
+    /tmp/usb_reenum || true
+    for _ in $(seq 1 20); do
+      [[ -e /dev/cu.usbmodemshenglog1 || -e /dev/ttyACM0 ]] && break
+      sleep 0.5
+    done
+  fi
   SERIAL_DEV="/dev/cu.usbmodemshenglog1"
   [[ ! -e "$SERIAL_DEV" && -e /dev/ttyACM0 ]] && SERIAL_DEV="/dev/ttyACM0"
   if [[ ! -e "$SERIAL_DEV" ]]; then
