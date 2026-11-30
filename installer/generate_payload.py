@@ -190,9 +190,9 @@ echo [OK] W: (WIN11 NTFS) and %ESP% (WINESP FAT32) ready. >> "%LOG%"
 
 echo [1/6] Applying Windows 11 26H2 ARM64 (Index {image_index}) to W:\\...
 if exist "%SRC%\\sources\\install.swm" (
-    dism /English /Apply-Image /ImageFile:"%SRC%\\sources\\install.swm" /SWMFile:"%SRC%\\sources\\install*.swm" /Index:{image_index} /ApplyDir:W:\\ >> "%LOG%" 2>&1
+    dism /English /Apply-Image /ImageFile:"%SRC%\\sources\\install.swm" /SWMFile:"%SRC%\\sources\\install*.swm" /Index:{image_index} /ApplyDir:W:\\ /LogPath:"%SRC%\\dism_apply.log"
 ) else (
-    dism /English /Apply-Image /ImageFile:"%SRC%\\sources\\install.wim" /Index:{image_index} /ApplyDir:W:\\ >> "%LOG%" 2>&1
+    dism /English /Apply-Image /ImageFile:"%SRC%\\sources\\install.wim" /Index:{image_index} /ApplyDir:W:\\ /LogPath:"%SRC%\\dism_apply.log"
 )
 if errorlevel 1 goto :dism_fail
 echo [OK] DISM Apply-Image succeeded. >> "%LOG%"

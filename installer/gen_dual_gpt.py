@@ -55,6 +55,15 @@ OFFICIAL_PARTS_1_28 = [
     ("super",           "a2a0d0ebe5b9334487c068b6b72699c7", 211008, 3094591),
 ]
 
+# Official GPT attribute flags on sheng LUN 0 (read-only + active vbmeta_system_a)
+OFFICIAL_PART_ATTRS = {
+    "devinfo":         0x1000000000000000,
+    "bk010":           0x1000000000000000,
+    "vbmeta_system_a": 0x1044000000000000,
+    "vbmeta_system_b": 0x1000000000000000,
+    "mem":             0x1000000000000000,
+}
+
 USERDATA_FIRST_LBA = 3094592
 USERDATA_TYPE_HEX  = "1b81a7dc24c8c940b62f788918678791"  # Android userdata GUID (LE)
 ESP_TYPE_HEX       = "28732ac11ff8d211ba4b00a0c93ec93b"  # C12A7328-F81F-11D2-BA4B-00A0C93EC93B
@@ -103,7 +112,7 @@ def build_gpt_both0(userdata_bytes: int, win_gb: int, out_path: Path) -> None:
         entries[o:o+16] = bytes.fromhex(t_hex)
         # Deterministic unique GUID per partition name
         entries[o+16:o+32] = uuid.uuid5(uuid.NAMESPACE_DNS, f"sheng.lun0.{name}").bytes_le
-        struct.pack_into("<QQQ", entries, o + 32, flba, llba, 0)
+        struct.pack_into("<QQQ", entries, o + 32, flba, llba, OFFICIAL_PART_ATTRS.get(name, 0))
         nb = name.encode("utf-16le")
         entries[o+56:o+56+len(nb)] = nb
 
@@ -131,7 +140,7 @@ def build_gpt_both0(userdata_bytes: int, win_gb: int, out_path: Path) -> None:
     out_path.write_bytes(blob)
     print(f"[OK] Generated {out_path} (45,056 bytes, 4K LBA, parts 1..28 preserved):")
     print(f"  part29 userdata : {USERDATA_FIRST_LBA}..{new_u_last} ({(new_u_last - USERDATA_FIRST_LBA + 1) * LBS // (1024**3)} GiB)")
-    print(f"  part30 winesp   : {esp_first}..{esp_last} (256 MiB)")
+    print(f"  part30 winesp   : {esp_first}..{esp_last} (300 MiB)")
     print(f"  part31 winstage : {stage_first}..{stage_last} (9 GiB)")
     print(f"  part32 win11    : {win_first}..{win_last} ({(win_last - win_first + 1) * LBS // (1024**3)} GiB)")
 
