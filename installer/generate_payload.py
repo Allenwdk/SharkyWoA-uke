@@ -111,11 +111,22 @@ echo   Target ESP=Part {esp_part}  Stage=Part {stage_part}  Windows=Part {win_pa
 echo ========================================================================
 
 set "UFS_DISK="
-echo list disk | diskpart > X:\\dp_disks.txt
-for /f "tokens=2,4,5" %%A in ('findstr /R /C:"Disk [0-9]" X:\\dp_disks.txt') do (
-    if /I "%%C"=="GB" if %%B GEQ 50 set "UFS_DISK=%%A"
+for %%T in (1 2 3 4 5 6 7 8 9 10) do (
+    if not defined UFS_DISK (
+        echo list disk | diskpart > X:\\dp_disks.txt
+        for /f "tokens=2,4,5" %%A in ('findstr /R /C:"Disk [0-9]" X:\\dp_disks.txt') do (
+            if /I "%%C"=="GB" if %%B GEQ 50 set "UFS_DISK=%%A"
+        )
+        if not defined UFS_DISK ping -n 3 127.0.0.1 >nul
+    )
 )
-if not defined UFS_DISK set "UFS_DISK=0"
+if not defined UFS_DISK (
+    echo [FATAL] Could not safely detect UFS LUN0 (>50 GB). Refusing to guess Disk 0 to protect firmware LUNs!
+    type X:\\dp_disks.txt
+    ping -n 11 127.0.0.1 >nul
+    wpeutil reboot
+    goto :eof
+)
 echo [INFO] Detected UFS LUN0 (>50 GB) as Disk %UFS_DISK%
 
 set "SRC="
