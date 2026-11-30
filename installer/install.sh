@@ -183,7 +183,7 @@ fi
 TARGET_STAGE_PART="winstage"
 [[ "$MODE" == "single" ]] && TARGET_STAGE_PART="super"
 echo "[STEP 3/4] Flashing sparse FAT32 WinPE staging image to '$TARGET_STAGE_PART' via Fastboot (USB 3.0)..."
-fastboot -s "$SERIAL" flash -S 512M "$TARGET_STAGE_PART" "$STAGE_IMG"
+fastboot -s "$SERIAL" -S 512M flash "$TARGET_STAGE_PART" "$STAGE_IMG"
 
 echo "[STEP 3b/4] Rebooting Fastboot cleanly to flush ABL download buffer before booting UEFI..."
 fastboot -s "$SERIAL" reboot bootloader
