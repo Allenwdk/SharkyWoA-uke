@@ -112,6 +112,16 @@ if errorlevel 1 (
 )
 echo [OK] Fastboot device detected!
 
+if "%MODE%"=="dual" if /i not "%REPART%"=="n" (
+    echo [3b/4] Updating LUN 0 Dual-Boot GPT via native Fastboot ^(0.25s, HyperOS 1/2/3 compatible^)...
+    for /f "tokens=3" %%S in ('fastboot getvar partition-size:userdata 2^>^&1 ^| findstr /i "partition-size:userdata"') do set "UDATA_SZ=%%S"
+    python "%SCRIPT_DIR%gen_dual_gpt.py" --userdata-size !UDATA_SZ! --win-gb %WIN_GB% --out "%WORK_DIR%\gpt_both0_dual.bin"
+    if errorlevel 1 ( echo [ERROR] Dual-Boot GPT generation failed! & pause & exit /b 1 )
+    fastboot flash partition:0 "%WORK_DIR%\gpt_both0_dual.bin"
+    fastboot reboot bootloader
+    timeout /t 5 /nobreak >nul
+)
+
 echo [4/4] Booting WinSheng UEFI into unattended WinPE installer...
 fastboot boot "%REPO_ROOT%\dist\UEFI-sheng.img"
 echo.
