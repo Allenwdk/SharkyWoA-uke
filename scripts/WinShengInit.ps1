@@ -9,9 +9,15 @@ Start-Transcript -Path $InitLog -Append
 
 Write-Host "=== WinSheng Unattended Init (Xiaomi Pad 6S Pro / SM8550) ==="
 
-# 1. Keep Android UFS LUNs offline (SanPolicy = 4) and test-signing enabled
+# 1. Keep Android UFS LUNs offline (SanPolicy = 4), guard LUN 0..5 Primary GPT, and keep test-signing enabled
 reg add "HKLM\SYSTEM\CurrentControlSet\Services\partmgr\Parameters" /v SanPolicy /t REG_DWORD /d 4 /f | Out-Null
 bcdedit /set testsigning on | Out-Null
+if (Test-Path 'C:\Windows\System32\WinShengGptFix.exe') {
+    & 'C:\Windows\System32\WinShengGptFix.exe'
+} elseif (Test-Path 'C:\WinSheng\tools\WinShengGptFix.exe') {
+    Copy-Item 'C:\WinSheng\tools\WinShengGptFix.exe' 'C:\Windows\System32\WinShengGptFix.exe' -Force -ErrorAction SilentlyContinue
+    & 'C:\WinSheng\tools\WinShengGptFix.exe'
+}
 
 # 2. Trust WinSheng test-signing certificate
 $cert = Get-ChildItem 'C:\WinSheng\drivers' -Recurse -Filter '*.cer' -ErrorAction SilentlyContinue | Select-Object -First 1

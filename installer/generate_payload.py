@@ -544,6 +544,9 @@ def main() -> int:
     stress_ps1 = repo_root / "scripts" / "WinShengStress.ps1"
     if stress_ps1.is_file():
         shutil.copy2(stress_ps1, ws_dir / "WinShengStress.ps1")
+    if os.environ.get("WINSHENG_E2E_STRESS_FLAG") == "1":
+        (out_dir / "winsheng_e2e_stress.flag").write_text("1\n", encoding="ascii")
+        print("[OK] Enabled unattended E2E stress soak flag (winsheng_e2e_stress.flag)")
 
     # 4. Extract ISO + split SWM + inject WinPE scripts if ISO provided
     if not args.skip_iso:
