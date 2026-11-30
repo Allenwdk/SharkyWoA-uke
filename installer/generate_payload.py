@@ -114,20 +114,20 @@ set "UFS_DISK="
 for %%T in (1 2 3 4 5 6 7 8 9 10) do (
     if not defined UFS_DISK (
         echo list disk | diskpart > X:\\dp_disks.txt
-        for /f "tokens=2,4,5" %%A in ('findstr /R /C:"Disk [0-9]" X:\\dp_disks.txt') do (
-            if /I "%%C"=="GB" if %%B GEQ 50 set "UFS_DISK=%%A"
+        for /f "tokens=1,2,4,5" %%A in (X:\\dp_disks.txt) do (
+            if /I "%%A"=="Disk" if /I "%%D"=="GB" if %%C GEQ 50 set "UFS_DISK=%%B"
         )
         if not defined UFS_DISK ping -n 3 127.0.0.1 >nul
     )
 )
 if not defined UFS_DISK (
-    echo [FATAL] Could not safely detect UFS LUN0 (>50 GB). Refusing to guess Disk 0 to protect firmware LUNs!
+    echo [FATAL] Could not safely detect UFS LUN0 above 50 GB. Refusing to guess Disk 0!
     type X:\\dp_disks.txt
     ping -n 11 127.0.0.1 >nul
     wpeutil reboot
     goto :eof
 )
-echo [INFO] Detected UFS LUN0 (>50 GB) as Disk %UFS_DISK%
+echo [INFO] Detected UFS LUN0 above 50 GB as Disk %UFS_DISK%
 
 set "SRC="
 for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
