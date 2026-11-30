@@ -58,6 +58,13 @@ def flash_raw_in_sparse_chunks(
 
     zero_blk = b"\x00" * BLK_SZ
     tmp_dir = raw_path.parent
+    # Auto-clamp slice size to available host disk space so low-disk hosts never hit ENOSPC
+    import shutil
+    free_mib = shutil.disk_usage(tmp_dir).free // (1024 * 1024)
+    if free_mib < chunk_mib + 128:
+        chunk_mib = max(32, min(chunk_mib, max(32, free_mib - 128)))
+        slice_blks = (chunk_mib * 1024 * 1024) // BLK_SZ
+        num_slices = (total_blks + slice_blks - 1) // slice_blks
 
     print(
         f"[INFO] Streaming {total_bytes // (1024 * 1024)} MiB raw image -> '{partition}' "
@@ -92,12 +99,13 @@ def flash_raw_in_sparse_chunks(
                     else:
                         chunks.append((CHUNK_FILL, run, b"\x00\x00\x00\x00"))
                 else:
-                    # Coalesce adjacent RAW runs
+                    # Coalesce adjacent RAW runs using mutable bytearray (O(N), zero swap!)
                     if chunks and chunks[-1][0] == CHUNK_RAW:
                         prev_t, prev_n, prev_b = chunks[-1]
-                        chunks[-1] = (prev_t, prev_n + run, prev_b + seg)
+                        prev_b.extend(seg)
+                        chunks[-1] = (prev_t, prev_n + run, prev_b)
                     else:
-                        chunks.append((CHUNK_RAW, run, seg))
+                        chunks.append((CHUNK_RAW, run, bytearray(seg)))
                     has_data = True
                 i += run
 
