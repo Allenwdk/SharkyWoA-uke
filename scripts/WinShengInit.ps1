@@ -38,6 +38,11 @@ if (Test-Path 'C:\WinSheng\umd') {
     if (Test-Path $icd) {
         reg add "HKLM\SOFTWARE\Khronos\Vulkan\Drivers" /v $icd /t REG_DWORD /d 0 /f | Out-Null
     }
+    $mft = 'C:\Windows\System32\WinQcomIrisMft.dll'
+    if (Test-Path $mft) {
+        Start-Process -FilePath 'regsvr32.exe' -ArgumentList '/s', $mft -Wait -NoNewWindow
+        Write-Host "[MFT] Registered WinQcomIrisMft.dll (SM8550 Iris v3 H.264/HEVC/VP9/AV1)"
+    }
     Write-Host "[UMD] Verified D3D11/D3D12/Vulkan/Iris UMDs in System32"
 }
 
