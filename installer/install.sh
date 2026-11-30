@@ -181,8 +181,13 @@ else
 fi
 
 TARGET_STAGE_PART="winstage"
-[[ "$MODE" == "single" ]] && TARGET_STAGE_PART="super"
-echo "[STEP 3/4] Flashing 4K-sector FAT32 WinPE staging image to '$TARGET_STAGE_PART' via Fastboot (USB 3.0)..."
+TARGET_ESP_PART="winesp"
+if [[ "$MODE" == "single" ]]; then
+  TARGET_STAGE_PART="super"
+  TARGET_ESP_PART="rescue"
+fi
+echo "[STEP 3/4] Clearing previous ESP ('$TARGET_ESP_PART') & flashing 4K-sector FAT32 WinPE staging image to '$TARGET_STAGE_PART'..."
+fastboot -s "$SERIAL" erase "$TARGET_ESP_PART" || true
 python3 "$SCRIPT_DIR/flash_raw_sparse.py" --serial "$SERIAL" --partition "$TARGET_STAGE_PART" --image "$STAGE_IMG"
 rm -f "$STAGE_IMG"
 

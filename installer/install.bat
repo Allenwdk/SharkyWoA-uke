@@ -22,11 +22,13 @@ if "%MODE_CHOICE%"=="1" (
     set "ESP_PART=30"
     set "WIN_PART=32"
     set "STAGE_PART=winstage"
+    set "ESP_NAME=winesp"
 ) else (
     set "MODE=single"
     set "ESP_PART=27"
     set "WIN_PART=29"
     set "STAGE_PART=super"
+    set "ESP_NAME=rescue"
 )
 
 set "WIN_GB=64"
@@ -122,7 +124,8 @@ if "%MODE%"=="dual" if /i not "%REPART%"=="n" (
     timeout /t 5 /nobreak >nul
 )
 
-echo [3c/4] Building & flashing 4K-sector FAT32 staging image to '%STAGE_PART%'...
+echo [3c/4] Clearing previous ESP ('%ESP_NAME%') ^& flashing 4K-sector FAT32 staging image to '%STAGE_PART%'...
+fastboot erase "%ESP_NAME%"
 if exist "%WORK_DIR%\winstage.img" del /f /q "%WORK_DIR%\winstage.img"
 where python >nul 2>&1
 if not errorlevel 1 (
