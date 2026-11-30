@@ -66,7 +66,7 @@ def build_gpt_both0(userdata_bytes: int, win_gb: int, out_path: Path) -> None:
     last_usable = USERDATA_FIRST_LBA + u_sectors - 1
     total_lba = last_usable + 6  # 1 backup header + 4 backup entry sectors + 1
 
-    esp_sec   = (256 * 1024 * 1024) // LBS        # 256 MiB
+    esp_sec   = (300 * 1024 * 1024) // LBS        # 300 MiB (>65525 4K clusters for Windows FAT32)
     stage_sec = (9 * 1024 * 1024 * 1024) // LBS   # 9 GiB
     win_sec   = (win_gb * 1024 * 1024 * 1024) // LBS
     min_and   = (16 * 1024 * 1024 * 1024) // LBS
