@@ -183,6 +183,7 @@ echo [0/6] Formatting Disk %UFS_DISK% Part {win_part} (WIN11 NTFS) and Part {esp
   echo list volume
 ) > X:\\dp_prep.txt
 diskpart /s X:\\dp_prep.txt >> "%LOG%" 2>&1
+if exist X:\\Windows\\System32\\WinShengGptFix.exe X:\\Windows\\System32\\WinShengGptFix.exe >> "%LOG%" 2>&1
 if not exist W:\\ goto :no_w
 set "ESP=S:"
 if not exist S:\\ set "ESP=%SRC%"
@@ -229,10 +230,14 @@ bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} nointegritychec
 bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} bootlog yes >> "%LOG%" 2>&1
 bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{bootmgr}} timeout 3 >> "%LOG%" 2>&1
 
-echo [6/6] Disabling WinPE auto-boot so next boot enters Windows 11 directly...
+if exist "%SRC%\\WinSheng\\tools\\WinShengGptFix.exe" (
+    copy /Y "%SRC%\\WinSheng\\tools\\WinShengGptFix.exe" "W:\\Windows\\System32\\WinShengGptFix.exe" >> "%LOG%" 2>&1
+)
+echo [6/6] Disabling WinPE auto-boot & verifying UFS LUN 0..5 Primary GPT...
 if exist "%SRC%\\efi\\boot\\bootaa64.efi" (
     move /Y "%SRC%\\efi\\boot\\bootaa64.efi" "%SRC%\\efi\\boot\\WinShengPe.efi" >> "%LOG%" 2>&1
 )
+if exist X:\\Windows\\System32\\WinShengGptFix.exe X:\\Windows\\System32\\WinShengGptFix.exe >> "%LOG%" 2>&1
 echo DONE > "W:\\WinSheng\\pe_install_done.txt"
 copy /Y "%LOG%" "W:\\WinSheng\\pe_install.log" >nul 2>&1
 echo ========================================================================
@@ -245,6 +250,7 @@ goto :eof
 :no_src
 echo [ERROR] Could not locate install.swm or install.wim on any volume!
 echo list volume | diskpart
+if exist X:\\Windows\\System32\\WinShengGptFix.exe X:\\Windows\\System32\\WinShengGptFix.exe
 ping -n 11 127.0.0.1 >nul
 wpeutil reboot
 goto :eof
@@ -252,6 +258,7 @@ goto :eof
 :no_w
 echo [ERROR] Failed to prepare W: (WIN11 NTFS) partition {win_part}!
 type "%LOG%"
+if exist X:\\Windows\\System32\\WinShengGptFix.exe X:\\Windows\\System32\\WinShengGptFix.exe >> "%LOG%" 2>&1
 ping -n 11 127.0.0.1 >nul
 wpeutil reboot
 goto :eof
@@ -259,6 +266,7 @@ goto :eof
 :dism_fail
 echo [ERROR] DISM Apply-Image failed!
 type "%LOG%"
+if exist X:\\Windows\\System32\\WinShengGptFix.exe X:\\Windows\\System32\\WinShengGptFix.exe >> "%LOG%" 2>&1
 ping -n 11 127.0.0.1 >nul
 wpeutil reboot
 goto :eof
@@ -266,7 +274,7 @@ goto :eof
     return script.replace("\r\n", "\n").replace("\n", "\r\n")
 
 
-def inject_winpe_scripts(boot_wim: Path, pe_cmd_path: Path, winpeshl_path: Path) -> None:
+def inject_winpe_scripts(boot_wim: Path, pe_cmd_path: Path, winpeshl_path: Path, gptfix_exe: Path | None = None) -> None:
     wimlib = shutil.which("wimlib-imagex")
     if not wimlib:
         raise FileNotFoundError("wimlib-imagex not found! Install via 'brew install wimlib' (macOS) or 'apt install wimtools' (Linux).")
@@ -278,8 +286,10 @@ def inject_winpe_scripts(boot_wim: Path, pe_cmd_path: Path, winpeshl_path: Path)
             f"add {pe_cmd_path} /WinShengPeInstall.cmd\n"
             f"add {winpeshl_path} /Windows/System32/winpeshl.ini\n"
         )
+        if gptfix_exe and gptfix_exe.is_file():
+            cmds += f"add {gptfix_exe} /Windows/System32/WinShengGptFix.exe\n"
         subprocess.run([wimlib, "update", str(boot_wim), str(idx)], input=cmds, text=True, check=True)
-        print(f"[OK] Injected WinShengPeInstall.cmd + winpeshl.ini into boot.wim index {idx}")
+        print(f"[OK] Injected WinShengPeInstall.cmd + winpeshl.ini + WinShengGptFix.exe into boot.wim index {idx}")
 
 
 def extract_and_split_iso(iso_path: Path, out_dir: Path) -> None:
@@ -526,7 +536,7 @@ def main() -> int:
     init_ps1 = repo_root / "scripts" / "WinShengInit.ps1"
     if init_ps1.is_file():
         shutil.copy2(init_ps1, ws_dir / "WinShengInit.ps1")
-    for sub in ("drivers", "firmware", "umd"):
+    for sub in ("drivers", "firmware", "umd", "tools"):
         src_sub = repo_root / "dist" / sub
         if src_sub.is_dir():
             shutil.copytree(src_sub, ws_dir / sub, dirs_exist_ok=True)
@@ -540,7 +550,8 @@ def main() -> int:
         if not args.iso or not args.iso.is_file():
             raise FileNotFoundError(f"Windows 11 26H2 ARM64 ISO not found: {args.iso}")
         extract_and_split_iso(args.iso, out_dir)
-        inject_winpe_scripts(out_dir / "sources" / "boot.wim", pe_cmd_path, winpeshl_path)
+        gptfix_exe = repo_root / "dist" / "tools" / "WinShengGptFix.exe"
+        inject_winpe_scripts(out_dir / "sources" / "boot.wim", pe_cmd_path, winpeshl_path, gptfix_exe)
 
     if args.build_stage_img:
         build_fat32_stage_image(out_dir, args.build_stage_img.resolve(), args.stage_mb)
