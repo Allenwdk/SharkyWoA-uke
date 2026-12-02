@@ -14,13 +14,33 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+def _build_windows_cert_reg_blob(cer_path: Path) -> tuple[str, str]:
+    """Build exact Windows CryptoAPI CertSerializeCertificateStoreElement REG_BINARY blob
+    for offline injection into HKLM\\SOFTWARE\\Microsoft\\SystemCertificates\\{ROOT,TrustedPublisher}."""
+    der = cer_path.read_bytes()
+    sha1 = hashlib.sha1(der).digest()
+    md5 = hashlib.md5(der).digest()
+    sha256 = hashlib.sha256(der).digest()
+    blob = bytearray()
+    for prop_id, data in ((3, sha1), (4, md5), (107, sha256), (32, der)):
+        blob.extend(struct.pack("<III", prop_id, 1, len(data)))
+        blob.extend(data)
+    return sha1.hex().upper(), blob.hex().upper()
+
+
+def _ignore_macos_junk(_dir: str, names: list[str]) -> set[str]:
+    return {n for n in names if n.startswith("._") or n == ".DS_Store"}
 
 
 def generate_unattend_xml(username: str, password: str, computer_name: str = "WIN-SHENG") -> str:
@@ -39,6 +59,14 @@ def generate_unattend_xml(username: str, password: str, computer_name: str = "WI
         <RunSynchronousCommand wcm:action="add">
           <Order>2</Order>
           <Path>reg add HKLM\\SYSTEM\\CurrentControlSet\\Services\\partmgr\\Parameters /v SanPolicy /t REG_DWORD /d 4 /f</Path>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>3</Order>
+          <Path>certutil -addstore -f ROOT C:\\WinSheng\\drivers\\SM8550Perf\\winsheng_test.cer</Path>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>4</Order>
+          <Path>certutil -addstore -f TrustedPublisher C:\\WinSheng\\drivers\\SM8550Perf\\winsheng_test.cer</Path>
         </RunSynchronousCommand>
       </RunSynchronous>
     </component>
@@ -99,8 +127,27 @@ def generate_unattend_xml(username: str, password: str, computer_name: str = "WI
 """
 
 
-def generate_pe_install_cmd(mode: str, esp_part: int, stage_part: int, win_part: int, image_index: int) -> str:
+def generate_pe_install_cmd(
+    mode: str,
+    esp_part: int,
+    stage_part: int,
+    win_part: int,
+    image_index: int,
+    cert_sha1: str = "",
+    cert_blob_hex: str = "",
+) -> str:
     mode_label = "DUAL-BOOT (Android + userdata preserved)" if mode == "dual" else "SINGLE-BOOT (Full Disk Windows 11)"
+    esp_format_cmd = (
+        "  echo format fs=fat32 quick label=WINESP\n"
+        if mode == "dual"
+        else "  echo format fs=fat quick label=WINESP\n"
+    )
+    cert_reg_cmds = ""
+    if cert_sha1 and cert_blob_hex:
+        cert_reg_cmds = (
+            f'    reg add "HKLM\\OFF_SOFT\\Microsoft\\SystemCertificates\\ROOT\\Certificates\\{cert_sha1}" /v Blob /t REG_BINARY /d {cert_blob_hex} /f >> "%LOG%" 2>&1\n'
+            f'    reg add "HKLM\\OFF_SOFT\\Microsoft\\SystemCertificates\\TrustedPublisher\\Certificates\\{cert_sha1}" /v Blob /t REG_BINARY /d {cert_blob_hex} /f >> "%LOG%" 2>&1\n'
+        )
     script = f"""@echo off
 setlocal EnableExtensions
 title WinSheng Unattended Windows 11 26H2 ARM64 Installer [{mode_label}]
@@ -178,8 +225,7 @@ echo [0/6] Formatting Disk %UFS_DISK% Part {win_part} (WIN11 NTFS) and Part {esp
   echo format fs=ntfs quick label=WIN11
   echo assign letter=W
   echo select partition {esp_part}
-  echo format fs=fat32 quick label=WINESP
-  echo assign letter=S
+{esp_format_cmd}  echo assign letter=S
   echo list volume
 ) > X:\\dp_prep.txt
 diskpart /s X:\\dp_prep.txt >> "%LOG%" 2>&1
@@ -198,12 +244,18 @@ if exist "%SRC%\\sources\\install.swm" (
 if errorlevel 1 goto :dism_fail
 echo [OK] DISM Apply-Image succeeded. >> "%LOG%"
 
-echo [2/6] Copying authentic sheng firmware and GPU/Video UMDs...
+echo [2/6] Copying authentic sheng firmware and 64-bit/32-bit GPU+Video UMDs...
 if exist "%SRC%\\WinSheng\\firmware\\" (
     robocopy "%SRC%\\WinSheng\\firmware" "W:\\Windows\\System32\\drivers" /e /r:1 /w:1 >> "%LOG%" 2>&1
 )
 if exist "%SRC%\\WinSheng\\umd\\" (
     robocopy "%SRC%\\WinSheng\\umd" "W:\\Windows\\System32" /e /r:1 /w:1 >> "%LOG%" 2>&1
+)
+if exist "%SRC%\\WinSheng\\umd_x86\\" (
+    robocopy "%SRC%\\WinSheng\\umd_x86" "W:\\Windows\\SysWOW64" /e /r:1 /w:1 >> "%LOG%" 2>&1
+    if exist "W:\\Windows\\SysWOW64\\libglapi_x86.dll" (
+        copy /Y "W:\\Windows\\SysWOW64\\libglapi_x86.dll" "W:\\Windows\\SysWOW64\\libglapi.dll" >> "%LOG%" 2>&1
+    )
 )
 
 echo [3/6] Injecting all signed modular SM8550 ARM64 drivers offline...
@@ -211,13 +263,14 @@ mkdir "W:\\WinSheng\\PeScratch" 2>nul
 dism /English /Image:W:\\ /ScratchDir:"W:\\WinSheng\\PeScratch" /Add-Driver /Driver:"%SRC%\\WinSheng\\drivers" /Recurse /ForceUnsigned >> "%LOG%" 2>&1
 echo [OK] Offline driver injection finished. >> "%LOG%"
 
-echo [4/6] Staging unattend.xml, WinShengInit.ps1, and offline Vulkan/TestSign registry...
+echo [4/6] Staging unattend.xml, WinShengInit.ps1, and offline Cert/Vulkan/TestSign registry...
 mkdir "W:\\Windows\\Panther" 2>nul
 copy /Y "%SRC%\\unattend.xml" "W:\\Windows\\Panther\\unattend.xml" >> "%LOG%" 2>&1
 xcopy /E /I /Y "%SRC%\\WinSheng" "W:\\WinSheng" >> "%LOG%" 2>&1
 reg load HKLM\\OFF_SOFT "W:\\Windows\\System32\\config\\SOFTWARE" >> "%LOG%" 2>&1
 if not errorlevel 1 (
-    reg add "HKLM\\OFF_SOFT\\Khronos\\Vulkan\\Drivers" /v "C:\\Windows\\System32\\freedreno_icd.aarch64.json" /t REG_DWORD /d 0 /f >> "%LOG%" 2>&1
+{cert_reg_cmds}    reg add "HKLM\\OFF_SOFT\\Khronos\\Vulkan\\Drivers" /v "C:\\Windows\\System32\\freedreno_icd.aarch64.json" /t REG_DWORD /d 0 /f >> "%LOG%" 2>&1
+    reg add "HKLM\\OFF_SOFT\\WOW6432Node\\Khronos\\Vulkan\\Drivers" /v "C:\\Windows\\SysWOW64\\freedreno_icd.x86.json" /t REG_DWORD /d 0 /f >> "%LOG%" 2>&1
     reg add "HKLM\\OFF_SOFT\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" /v EnableLUA /t REG_DWORD /d 0 /f >> "%LOG%" 2>&1
     reg add "HKLM\\OFF_SOFT\\Microsoft\\Windows\\CurrentVersion\\Policies\\System" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d 0 /f >> "%LOG%" 2>&1
     reg unload HKLM\\OFF_SOFT >> "%LOG%" 2>&1
@@ -231,6 +284,7 @@ bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} recoveryenabled
 bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} bootstatuspolicy ignoreallfailures >> "%LOG%" 2>&1
 bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} bootlog yes >> "%LOG%" 2>&1
 bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{bootmgr}} timeout 3 >> "%LOG%" 2>&1
+xcopy /E /I /H /Y "%ESP%\\EFI" "W:\\WinSheng\\esp_backup\\EFI" >> "%LOG%" 2>&1
 
 if exist "%SRC%\\WinSheng\\tools\\WinShengGptFix.exe" (
     copy /Y "%SRC%\\WinSheng\\tools\\WinShengGptFix.exe" "W:\\Windows\\System32\\WinShengGptFix.exe" >> "%LOG%" 2>&1
@@ -247,7 +301,7 @@ echo [OK] Windows 11 26H2 ARM64 installation COMPLETE! Rebooting in 5s...
 echo ========================================================================
 ping -n 6 127.0.0.1 >nul
 wpeutil reboot
-goto :eof
+exit 0
 
 :no_src
 echo [ERROR] Could not locate install.swm or install.wim on any volume!
@@ -301,7 +355,8 @@ def extract_and_split_iso(iso_path: Path, out_dir: Path) -> None:
     src_dir = out_dir / "sources"
     src_dir.mkdir(parents=True, exist_ok=True)
 
-    mount_dir = Path(tempfile.mkdtemp(prefix="winsheng_iso_"))
+    temp_mount_dir = Path(tempfile.mkdtemp(prefix="winsheng_iso_"))
+    mount_dir = temp_mount_dir
     mounted = False
     try:
         if sys.platform == "darwin":
@@ -335,7 +390,7 @@ def extract_and_split_iso(iso_path: Path, out_dir: Path) -> None:
             s = mount_dir / name
             if s.is_dir():
                 dst = out_dir / name
-                shutil.copytree(s, dst, dirs_exist_ok=True)
+                shutil.copytree(s, dst, dirs_exist_ok=True, ignore=_ignore_macos_junk)
                 for p in [dst, *dst.rglob("*")]:
                     try:
                         os.chmod(p, 0o755 if p.is_dir() else 0o644)
@@ -369,7 +424,7 @@ def extract_and_split_iso(iso_path: Path, out_dir: Path) -> None:
                 subprocess.run(["hdiutil", "detach", str(mount_dir)], check=False)
             else:
                 subprocess.run(["umount", str(mount_dir)], check=False)
-        shutil.rmtree(mount_dir, ignore_errors=True)
+        shutil.rmtree(temp_mount_dir, ignore_errors=True)
 
 
 def raw_to_android_sparse(src_path: Path, dst_path: Path, blk_sz: int = 4096, max_raw_blks: int = 16384) -> None:
@@ -469,7 +524,13 @@ def build_fat32_stage_image(payload_dir: Path, stage_img: Path, size_mb: int = 0
     env["MTOOLS_SKIP_CHECK"] = "1"
     clean_src = os.environ.get("WINSHENG_CLEAN_PAYLOAD_BEFORE_SPARSE") == "1"
     mmd = shutil.which("mmd") or ("/opt/homebrew/bin/mmd" if Path("/opt/homebrew/bin/mmd").is_file() else None)
+    # Strip any macOS AppleDouble / .DS_Store files before mcopy onto FAT32
+    for junk in list(payload_dir.rglob("._*")) + list(payload_dir.rglob(".DS_Store")):
+        if junk.is_file():
+            junk.unlink(missing_ok=True)
     for item in sorted(payload_dir.iterdir()):
+        if item.name.startswith("._") or item.name == ".DS_Store":
+            continue
         if clean_src and item.is_dir() and item.name.lower() == "sources" and mmd:
             # Copy large WIM/SWM files one-by-one and delete each source file immediately to halve peak disk usage
             subprocess.check_call([mmd, "-i", str(raw_img), "::/sources"], env=env)
@@ -525,29 +586,41 @@ def main() -> int:
     unattend_path.write_text(generate_unattend_xml(args.username, args.password), encoding="utf-8")
     print(f"[OK] Generated {unattend_path} (user='{args.username}', password={'<empty>' if not args.password else '***'})")
 
-    # 2. Generate WinShengPeInstall.cmd & winpeshl.ini
+    # 2. Discover canonical test-signing cert for offline ROOT + TrustedPublisher trust injection
+    cert_sha1, cert_blob_hex = "", ""
+    cert_candidates = sorted((repo_root / "dist").rglob("winsheng_test.cer"))
+    if cert_candidates:
+        cert_sha1, cert_blob_hex = _build_windows_cert_reg_blob(cert_candidates[0])
+        print(f"[OK] Offline cert trust prepared: {cert_candidates[0].name} (SHA1={cert_sha1})")
+
+    # 2b. Generate WinShengPeInstall.cmd & winpeshl.ini
     pe_cmd_path = out_dir / "WinShengPeInstall.cmd"
-    pe_cmd_path.write_bytes(generate_pe_install_cmd(args.mode, esp_part, stage_part, win_part, args.index).encode("ascii"))
+    pe_cmd_path.write_bytes(
+        generate_pe_install_cmd(
+            args.mode, esp_part, stage_part, win_part, args.index, cert_sha1, cert_blob_hex
+        ).encode("ascii")
+    )
     winpeshl_path = out_dir / "winpeshl.ini"
-    winpeshl_path.write_bytes(b"[LaunchApps]\r\n%SYSTEMDRIVE%\\Windows\\System32\\cmd.exe, \"/k X:\\WinShengPeInstall.cmd\"\r\n")
+    winpeshl_path.write_bytes(b"[LaunchApps]\r\n%SYSTEMDRIVE%\\Windows\\System32\\cmd.exe, \"/c X:\\WinShengPeInstall.cmd\"\r\n")
     print(f"[OK] Generated {pe_cmd_path} (mode={args.mode}, ESP=part{esp_part}, STAGE=part{stage_part}, WIN=part{win_part})")
 
-    # 3. Copy WinSheng drivers, firmware, and WinShengInit.ps1
+    # 3. Copy WinSheng drivers, firmware, 64-bit & 32-bit x86 WOW64 UMDs, tools, and WinShengInit.ps1
     ws_dir = out_dir / "WinSheng"
     ws_dir.mkdir(parents=True, exist_ok=True)
     init_ps1 = repo_root / "scripts" / "WinShengInit.ps1"
     if init_ps1.is_file():
         shutil.copy2(init_ps1, ws_dir / "WinShengInit.ps1")
-    for sub in ("drivers", "firmware", "umd", "tools"):
+    for sub in ("drivers", "firmware", "umd", "umd_x86", "tools"):
         src_sub = repo_root / "dist" / sub
         if src_sub.is_dir():
-            shutil.copytree(src_sub, ws_dir / sub, dirs_exist_ok=True)
+            shutil.copytree(src_sub, ws_dir / sub, dirs_exist_ok=True, ignore=_ignore_macos_junk)
             print(f"[OK] Bundled {sub}/ from {src_sub}")
     stress_ps1 = repo_root / "scripts" / "WinShengStress.ps1"
     if stress_ps1.is_file():
         shutil.copy2(stress_ps1, ws_dir / "WinShengStress.ps1")
     if os.environ.get("WINSHENG_E2E_STRESS_FLAG") == "1":
         (out_dir / "winsheng_e2e_stress.flag").write_text("1\n", encoding="ascii")
+        (ws_dir / "winsheng_e2e_stress.flag").write_text("1\n", encoding="ascii")
         print("[OK] Enabled unattended E2E stress soak flag (winsheng_e2e_stress.flag)")
 
     # 4. Extract ISO + split SWM + inject WinPE scripts if ISO provided

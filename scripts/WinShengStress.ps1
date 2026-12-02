@@ -81,11 +81,51 @@ if (Test-Path $gpuLog) {
     $FailCount++
 }
 
-if (Test-Path 'C:\WinSheng\WinShengGpuVerify.exe') {
-    Log "Running WinShengGpuVerify.exe..."
-    & 'C:\WinSheng\WinShengGpuVerify.exe' >> $Report 2>&1
+$gpuVerifyExe = if (Test-Path 'C:\WinSheng\tools\WinShengGpuVerify.exe') { 'C:\WinSheng\tools\WinShengGpuVerify.exe' } elseif (Test-Path 'C:\WinSheng\WinShengGpuVerify.exe') { 'C:\WinSheng\WinShengGpuVerify.exe' } else { $null }
+if ($gpuVerifyExe) {
+    Log "Running $gpuVerifyExe..."
+    & $gpuVerifyExe
     Log "WinShengGpuVerify exit=$LASTEXITCODE"
+    if (Test-Path 'C:\Users\Public\gpu_verify.log') {
+        Get-Content 'C:\Users\Public\gpu_verify.log' | Out-File -FilePath $Report -Append -Encoding utf8
+        Copy-Item -Force 'C:\Users\Public\gpu_verify.log' (Join-Path $LogDir 'gpu_verify_stress.log') -ErrorAction SilentlyContinue
+    }
     if ($LASTEXITCODE -ne 0) { $FailCount++ }
+}
+
+# 4a. High-DRAM Page-Touch Verification (exercises restored top-1GiB 0x9C0000000..0xA00000000 on 8GB and full high bank on 12/16/24GB SKUs)
+Log "--- [4a/5] High-DRAM Physical Page Read/Write Verification ---"
+try {
+    $availBytes = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory * 1024
+    # Touch ~80% of currently free physical RAM (up to 4 GiB) in 64 MiB chunks to guarantee physical pages in the top 1 GiB are hit
+    $targetMb = [int][math]::Min(4096, [math]::Max(1024, ($availBytes * 0.80) / 1MB))
+    $chunks = New-Object System.Collections.Generic.List[byte[]]
+    $nChunks = [int]($targetMb / 64)
+    $mismatch = 0
+    for ($c = 0; $c -lt $nChunks; $c++) {
+        $buf = New-Object byte[] (64 * 1024 * 1024)
+        $sig = [byte](($c + 0x5A) -band 0xFF)
+        for ($off = 0; $off -lt $buf.Length; $off += 4096) {
+            $buf[$off] = $sig
+            $buf[$off + 4095] = [byte]($sig -bxor 0xA5)
+        }
+        $chunks.Add($buf)
+    }
+    for ($c = 0; $c -lt $chunks.Count; $c++) {
+        $buf = $chunks[$c]
+        $sig = [byte](($c + 0x5A) -band 0xFF)
+        $sig2 = [byte]($sig -bxor 0xA5)
+        for ($off = 0; $off -lt $buf.Length; $off += 4096) {
+            if ($buf[$off] -ne $sig -or $buf[$off + 4095] -ne $sig2) { $mismatch++; break }
+        }
+    }
+    $touchedMb = $chunks.Count * 64
+    $chunks.Clear()
+    [GC]::Collect()
+    Log "High-DRAM Touch: touched=${touchedMb} MiB (freeBefore=$([int]($availBytes/1MB)) MiB) mismatch=$mismatch"
+    if ($mismatch -gt 0) { $FailCount++ }
+} catch {
+    Log "[WARN] High-DRAM Touch exception: $_"
 }
 
 # 4. SM8550Perf v2.1.0 Idle vs Burst Schedutil & Thermal Soak
@@ -132,12 +172,18 @@ if ($postNtfs -gt 0) { $FailCount++ }
 $verdict = if ($FailCount -eq 0) { "PASS" } else { "FAIL ($FailCount issues)" }
 Log "==== STRESS SUITE VERDICT: $verdict ===="
 
-# Mirror report to any FAT32 WinShengDiag partition
+# Snapshot post-soak driver logs to C:\WinSheng\logs and any FAT32 WinShengDiag partition
+foreach ($lf in @(
+    'adreno740.log','adreno740_d3d12.log','gpu_verify.log','sm8550_perf.log','qcom_audio.log',
+    'winsheng_kbd.log','winsheng_touch.log','winsheng_sensors.log','winsheng_usb.log',
+    'winsheng_iris.log','winsheng_cam.log','winsheng_bt.log','winsheng_keys.log','winsheng_pwr.log'
+)) {
+    $src = Join-Path 'C:\Users\Public' $lf
+    if (Test-Path $src) { Copy-Item -Force $src (Join-Path $LogDir $lf) -ErrorAction SilentlyContinue }
+}
 foreach ($drv in @('D','E','F','G','H','S','V')) {
     if (Test-Path "${drv}:\WinShengDiag") {
-        Copy-Item -Force $Report "${drv}:\WinShengDiag\stress_report.txt" -ErrorAction SilentlyContinue
-        if (Test-Path $gpuLog)  { Copy-Item -Force $gpuLog  "${drv}:\WinShengDiag\adreno740_stress.log" -ErrorAction SilentlyContinue }
-        if (Test-Path $perfLog) { Copy-Item -Force $perfLog "${drv}:\WinShengDiag\sm8550_perf_stress.log" -ErrorAction SilentlyContinue }
+        Copy-Item -Force "$LogDir\*" "${drv}:\WinShengDiag\" -ErrorAction SilentlyContinue
     }
 }
 

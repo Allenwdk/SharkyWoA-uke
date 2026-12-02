@@ -20,12 +20,14 @@ if "%MODE_CHOICE%"=="" set "MODE_CHOICE=1"
 if "%MODE_CHOICE%"=="1" (
     set "MODE=dual"
     set "ESP_PART=30"
+    set "STAGE_PART_NUM=31"
     set "WIN_PART=32"
     set "STAGE_PART=winstage"
     set "ESP_NAME=winesp"
 ) else (
     set "MODE=single"
     set "ESP_PART=27"
+    set "STAGE_PART_NUM=28"
     set "WIN_PART=29"
     set "STAGE_PART=super"
     set "ESP_NAME=rescue"
@@ -53,20 +55,15 @@ if not exist "%ISO_PATH%" (
 )
 
 echo.
-echo [1/4] Generating unattend.xml and WinPE scripts via PowerShell...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$ErrorActionPreference='Stop';" ^
-  "$work='%WORK_DIR%'; New-Item -ItemType Directory -Force -Path $work | Out-Null;" ^
-  "$repo='%REPO_ROOT%';" ^
-  "if (Get-Command python -ErrorAction SilentlyContinue) {" ^
-  "  python '%SCRIPT_DIR%generate_payload.py' --mode '%MODE%' --win-gb %WIN_GB% --esp-part %ESP_PART% --win-part %WIN_PART% --username '%WIN_USER%' --password '%WIN_PASS%' --out $work --skip-iso" ^
-  "} else {" ^
-  "  $u=[System.Security.SecurityElement]::Escape('%WIN_USER%');" ^
-  "  $p=[System.Security.SecurityElement]::Escape('%WIN_PASS%');" ^
-  "  $xml = Get-Content -Raw (Join-Path $repo 'scripts\unattend.xml');" ^
-  "  $xml = $xml -replace '<Name>sheng</Name>', ('<Name>'+$u+'</Name>') -replace '<DisplayName>sheng</DisplayName>', ('<DisplayName>'+$u+'</DisplayName>') -replace '<Username>sheng</Username>', ('<Username>'+$u+'</Username>') -replace '<Value></Value>', ('<Value>'+$p+'</Value>');" ^
-  "  Set-Content -Encoding UTF8 -Path (Join-Path $work 'unattend.xml') -Value $xml;" ^
-  "}"
+where python >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] Python 3 is required to generate WinSheng payload and sparse staging image.
+    pause
+    exit /b 1
+)
+echo [1/4] Generating unattend.xml, WinPE scripts, and driver/firmware bundle...
+if not exist "%WORK_DIR%" mkdir "%WORK_DIR%"
+python "%SCRIPT_DIR%generate_payload.py" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --stage-part %STAGE_PART_NUM% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --out "%WORK_DIR%" --skip-iso
 if errorlevel 1 (
     echo [ERROR] Payload generation failed!
     pause
@@ -91,6 +88,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "  & dism /Mount-Wim /WimFile:(Join-Path $src 'boot.wim') /Index:2 /MountDir:$mnt;" ^
   "  Copy-Item -Force (Join-Path $work 'WinShengPeInstall.cmd') (Join-Path $mnt 'WinShengPeInstall.cmd');" ^
   "  Copy-Item -Force (Join-Path $work 'winpeshl.ini') (Join-Path $mnt 'Windows\System32\winpeshl.ini');" ^
+  "  $gptfix = Join-Path '%REPO_ROOT%' 'dist\tools\WinShengGptFix.exe'; if (Test-Path $gptfix) { Copy-Item -Force $gptfix (Join-Path $mnt 'Windows\System32\WinShengGptFix.exe') };" ^
   "  & dism /Unmount-Wim /MountDir:$mnt /Commit;" ^
   "} finally { Dismount-DiskImage -ImagePath '%ISO_PATH%' | Out-Null }"
 if errorlevel 1 (
@@ -116,7 +114,7 @@ echo [OK] Fastboot device detected!
 
 if "%MODE%"=="dual" if /i not "%REPART%"=="n" (
     echo [3b/4] Updating LUN 0 Dual-Boot GPT via native Fastboot ^(0.25s, HyperOS 1/2/3 compatible^)...
-    for /f "tokens=3" %%S in ('fastboot getvar partition-size:userdata 2^>^&1 ^| findstr /i "partition-size:userdata"') do set "UDATA_SZ=%%S"
+    for /f "tokens=2" %%S in ('fastboot getvar partition-size:userdata 2^>^&1 ^| findstr /i "partition-size:userdata"') do set "UDATA_SZ=%%S"
     python "%SCRIPT_DIR%gen_dual_gpt.py" --userdata-size !UDATA_SZ! --win-gb %WIN_GB% --out "%WORK_DIR%\gpt_both0_dual.bin"
     if errorlevel 1 ( echo [ERROR] Dual-Boot GPT generation failed! & pause & exit /b 1 )
     fastboot flash partition:0 "%WORK_DIR%\gpt_both0_dual.bin"
@@ -127,17 +125,13 @@ if "%MODE%"=="dual" if /i not "%REPART%"=="n" (
 echo [3c/4] Clearing previous ESP ('%ESP_NAME%') ^& flashing 4K-sector FAT32 staging image to '%STAGE_PART%'...
 fastboot erase "%ESP_NAME%"
 if exist "%WORK_DIR%\winstage.img" del /f /q "%WORK_DIR%\winstage.img"
-where python >nul 2>&1
-if not errorlevel 1 (
-    python "%SCRIPT_DIR%generate_payload.py" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --out "%WORK_DIR%" --skip-iso --build-stage-img "%WORK_DIR%\winstage.img" --stage-mb 0
-    if not errorlevel 1 (
-        python "%SCRIPT_DIR%flash_raw_sparse.py" --partition "%STAGE_PART%" --image "%WORK_DIR%\winstage.img"
-        if errorlevel 1 ( echo [ERROR] Failed to flash '%STAGE_PART%'! & pause & exit /b 1 )
-        del /f /q "%WORK_DIR%\winstage.img"
-        fastboot reboot bootloader
-        timeout /t 5 /nobreak >nul
-    )
-)
+python "%SCRIPT_DIR%generate_payload.py" --mode "%MODE%" --win-gb %WIN_GB% --esp-part %ESP_PART% --stage-part %STAGE_PART_NUM% --win-part %WIN_PART% --username "%WIN_USER%" --password "%WIN_PASS%" --out "%WORK_DIR%" --skip-iso --build-stage-img "%WORK_DIR%\winstage.img" --stage-mb 0
+if errorlevel 1 ( echo [ERROR] Failed to build winstage.img! & pause & exit /b 1 )
+python "%SCRIPT_DIR%flash_raw_sparse.py" --partition "%STAGE_PART%" --image "%WORK_DIR%\winstage.img"
+if errorlevel 1 ( echo [ERROR] Failed to flash '%STAGE_PART%'! & pause & exit /b 1 )
+del /f /q "%WORK_DIR%\winstage.img"
+fastboot reboot bootloader
+timeout /t 5 /nobreak >nul
 
 echo [4/4] Booting WinSheng UEFI into unattended WinPE installer...
 fastboot boot "%REPO_ROOT%\dist\UEFI-sheng.img"

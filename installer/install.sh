@@ -4,6 +4,9 @@
 # Only requires a Windows 11 26H2 ARM64 ISO!
 set -euo pipefail
 
+export COPYFILE_DISABLE=1
+export PATH="/opt/homebrew/sbin:/opt/homebrew/bin:/usr/local/sbin:/usr/local/bin:$PATH"
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 UEFI_IMG="${UEFI_IMG:-$REPO_ROOT/dist/UEFI-sheng.img}"
@@ -29,6 +32,7 @@ Usage: ./install.sh [options]
   --pass <password>         Windows password (empty allowed for auto-logon)
   --iso <path/to/26h2.iso>  Path to Windows 11 26H2 ARM64 ISO
   --index <N>               WIM edition index (default: 3 = Windows 11 Pro)
+  --uefi <path/to/uefi.img> Override UEFI image (default: dist/UEFI-sheng.img)
   --non-interactive         Do not prompt (use CLI flags / defaults)
   --dry-run                 Generate payload only, do not touch tablet
 EOF
@@ -43,6 +47,7 @@ while [[ $# -gt 0 ]]; do
     --pass) WIN_PASS="$2"; shift 2 ;;
     --iso) ISO_PATH="$2"; shift 2 ;;
     --index) WIM_INDEX="$2"; shift 2 ;;
+    --uefi) UEFI_IMG="$2"; shift 2 ;;
     --non-interactive) NON_INTERACTIVE=1; shift ;;
     --dry-run) SKIP_FLASH=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -54,15 +59,19 @@ echo "========================================================================"
 echo "  WinSheng One-Click Windows 11 26H2 ARM64 Installer (Xiaomi Pad 6S Pro)"
 echo "========================================================================"
 
-for tool in python3 fastboot wimlib-imagex; do
+for tool in python3 fastboot wimlib-imagex mcopy; do
   if ! command -v "$tool" >/dev/null 2>&1; then
-    if [[ "$SKIP_FLASH" == "1" && "$tool" == "fastboot" ]]; then continue; fi
+    if [[ "$SKIP_FLASH" == "1" && ("$tool" == "fastboot" || "$tool" == "mcopy") ]]; then continue; fi
     echo "[ERROR] Missing required tool: $tool"
-    echo "  macOS: brew install android-platform-tools wimlib"
-    echo "  Linux: sudo apt install android-tools-fastboot wimtools"
+    echo "  macOS: brew install android-platform-tools wimlib dosfstools mtools"
+    echo "  Linux: sudo apt install android-tools-fastboot wimtools dosfstools mtools"
     exit 1
   fi
 done
+if [[ "$SKIP_FLASH" == "0" ]] && ! command -v mkfs.vfat >/dev/null 2>&1 && ! command -v mkfs.fat >/dev/null 2>&1; then
+  echo "[ERROR] Missing required tool: mkfs.vfat (install dosfstools)"
+  exit 1
+fi
 
 if [[ "$NON_INTERACTIVE" == "0" ]]; then
   if [[ -z "$MODE" ]]; then

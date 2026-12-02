@@ -150,10 +150,7 @@ static void probe_kmd_escape(void) {
     }
 }
 
-void mainCRTStartup(void);
-const void *volatile g_reloc_anchor = (const void *)&mainCRTStartup;
 void mainCRTStartup(void) {
-    if (!g_reloc_anchor) ExitProcess(1);
     g_File = CreateFileW(L"C:\\Users\\Public\\gpu_verify.log", 0x40000000U, 3U, 0, 2U /* CREATE_ALWAYS */, 0x80000080U /* WRITE_THROUGH */, 0);
     puts_raw("=== WinShengGpuVerify (ARM64 Native) ===\r\n");
 
@@ -167,10 +164,10 @@ void mainCRTStartup(void) {
     puts_raw(" OpenAdapter10_2="); puts_raw(fn10 ? "OK" : "MISSING");
     puts_raw("\r\n");
 
-    HMODULE hUmd12 = LoadLibraryW(L"fd740_d3d12umd.dll");
+    HMODULE hUmd12 = LoadLibraryW(L"adreno740_d3d12umd.dll");
     DWORD e12 = hUmd12 ? 0 : GetLastError();
     LPVOID fn12 = hUmd12 ? GetProcAddress(hUmd12, "OpenAdapter12") : 0;
-    puts_raw("fd740_d3d12umd.dll="); puts_raw(hUmd12 ? "LOADED" : "FAIL");
+    puts_raw("adreno740_d3d12umd.dll="); puts_raw(hUmd12 ? "LOADED" : "FAIL");
     if (!hUmd12) { puts_raw(" gle="); put_u32(e12); }
     puts_raw(" OpenAdapter12="); puts_raw(fn12 ? "OK" : "MISSING");
     puts_raw("\r\n");
@@ -184,6 +181,34 @@ void mainCRTStartup(void) {
     puts_raw(" vk_icdGetInstanceProcAddr="); puts_raw(fnVk ? "OK" : "MISSING");
     puts_raw(" vk_icdNegotiate="); puts_raw(fnVkNeg ? "OK" : "MISSING");
     puts_raw("\r\n");
+
+    /* Live Vulkan ICD probe: vkCreateInstance + vkEnumeratePhysicalDevices */
+    if (fnVk) {
+        typedef LPVOID (*PFN_vkGIPA)(LPVOID inst, LPCSTR name);
+        typedef int32_t (*PFN_vkCreateInstance)(const void *ci, const void *alloc, LPVOID *inst);
+        typedef int32_t (*PFN_vkEnumPhys)(LPVOID inst, uint32_t *count, LPVOID *devs);
+        typedef void (*PFN_vkDestroyInst)(LPVOID inst, const void *alloc);
+        PFN_vkGIPA gipa = (PFN_vkGIPA)fnVk;
+        PFN_vkCreateInstance fnCI = (PFN_vkCreateInstance)gipa(0, "vkCreateInstance");
+        if (fnCI) {
+            uint8_t ci[64];
+            for (unsigned k = 0; k < sizeof(ci); k++) ci[k] = 0;
+            *(uint32_t *)(ci + 0) = 1U; /* VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO */
+            LPVOID vkInst = 0;
+            int32_t vr = fnCI(ci, 0, &vkInst);
+            puts_raw("vkCreateInstance r="); put_hex32((uint32_t)vr);
+            if (vr == 0 && vkInst) {
+                PFN_vkEnumPhys fnEP = (PFN_vkEnumPhys)gipa(vkInst, "vkEnumeratePhysicalDevices");
+                PFN_vkDestroyInst fnDI = (PFN_vkDestroyInst)gipa(vkInst, "vkDestroyInstance");
+                uint32_t ndevs = 0;
+                int32_t er = fnEP ? fnEP(vkInst, &ndevs, 0) : -99;
+                puts_raw(" vkEnumPhys r="); put_hex32((uint32_t)er);
+                puts_raw(" devs="); put_u32(ndevs);
+                if (fnDI) fnDI(vkInst, 0);
+            }
+            puts_raw("\r\n");
+        }
+    }
 
     SYSTEM_POWER_STATUS sps;
     for (unsigned i = 0; i < sizeof(sps); i++) ((uint8_t *)&sps)[i] = 0;
@@ -201,11 +226,36 @@ void mainCRTStartup(void) {
         if (fn) {
             LPVOID dev = 0, ctx = 0;
             uint32_t fl = 0;
-            const uint32_t fls[4] = { 0xb000U, 0xa100U, 0xa000U, 0x9300U };
+            const uint32_t fls[4] = { 0xb100U, 0xb000U, 0xa100U, 0xa000U };
             HRESULT hr = fn(0, 1U, 0, 0, fls, 4U, 7U, &dev, &fl, &ctx);
             puts_raw(" D3D11CreateDevice(HW) hr="); put_hex32(hr);
             puts_raw(" feature_level="); put_hex32(fl);
             puts_raw(" dev="); puts_raw(dev ? "OK" : "NULL");
+        }
+    }
+    puts_raw("\r\n");
+
+    /* Live Direct3D 12 hardware device creation (exercises adreno740_d3d12umd.dll -> vkd3d-proton -> Turnip!) */
+    HMODULE hD3d12 = LoadLibraryW(L"d3d12.dll");
+    puts_raw("d3d12.dll="); puts_raw(hD3d12 ? "LOADED" : "FAIL");
+    if (hD3d12) {
+        typedef HRESULT (*PFN_D3D12CreateDevice)(LPVOID pAdapter, uint32_t minFL, const void *riid, LPVOID *ppDev);
+        PFN_D3D12CreateDevice fn12c = (PFN_D3D12CreateDevice)GetProcAddress(hD3d12, "D3D12CreateDevice");
+        if (fn12c) {
+            /* IID_ID3D12Device = {189819f1-1db6-4b57-be54-1821339b85f7} */
+            static const uint8_t iid_d3d12_dev[16] = {
+                0xf1,0x19,0x98,0x18, 0xb6,0x1d, 0x57,0x4b,
+                0xbe,0x54, 0x18,0x21,0x33,0x9b,0x85,0xf7
+            };
+            const uint32_t tryFls[3] = { 0xc100U, 0xc000U, 0xb000U };
+            for (int f = 0; f < 3; f++) {
+                LPVOID d12dev = 0;
+                HRESULT hr12 = fn12c(0, tryFls[f], iid_d3d12_dev, &d12dev);
+                puts_raw(" D3D12CreateDevice(FL="); put_hex32(tryFls[f]);
+                puts_raw(") hr="); put_hex32(hr12);
+                puts_raw(" dev="); puts_raw(d12dev ? "OK" : "NULL");
+                if (hr12 == 0 && d12dev) break;
+            }
         }
     }
     puts_raw("\r\nDONE\r\n");

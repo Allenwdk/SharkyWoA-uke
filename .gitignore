@@ -12,3 +12,6 @@ tools/build/
 *.cat
 *.cer
 *.exe
+
+__pycache__/
+*.pyc
