@@ -253,9 +253,6 @@ if exist "%SRC%\\WinSheng\\umd\\" (
 )
 if exist "%SRC%\\WinSheng\\umd_x86\\" (
     robocopy "%SRC%\\WinSheng\\umd_x86" "W:\\Windows\\SysWOW64" /e /r:1 /w:1 >> "%LOG%" 2>&1
-    if exist "W:\\Windows\\SysWOW64\\libglapi_x86.dll" (
-        copy /Y "W:\\Windows\\SysWOW64\\libglapi_x86.dll" "W:\\Windows\\SysWOW64\\libglapi.dll" >> "%LOG%" 2>&1
-    )
 )
 
 echo [3/6] Injecting all signed modular SM8550 ARM64 drivers offline...
@@ -282,7 +279,10 @@ bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} testsigning on 
 bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} nointegritychecks on >> "%LOG%" 2>&1
 bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} recoveryenabled no >> "%LOG%" 2>&1
 bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} bootstatuspolicy ignoreallfailures >> "%LOG%" 2>&1
-bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} bootlog yes >> "%LOG%" 2>&1
+bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} bootlog no >> "%LOG%" 2>&1
+bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} sos off >> "%LOG%" 2>&1
+bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} debug off >> "%LOG%" 2>&1
+bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{default}} bootdebug off >> "%LOG%" 2>&1
 bcdedit /store %ESP%\\EFI\\Microsoft\\Boot\\BCD /set {{bootmgr}} timeout 3 >> "%LOG%" 2>&1
 xcopy /E /I /H /Y "%ESP%\\EFI" "W:\\WinSheng\\esp_backup\\EFI" >> "%LOG%" 2>&1
 

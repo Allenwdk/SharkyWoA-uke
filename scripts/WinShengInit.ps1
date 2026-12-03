@@ -90,9 +90,8 @@ if (Test-Path 'C:\WinSheng\umd_x86') {
             Copy-Item $_.FullName $dst -Force -ErrorAction SilentlyContinue
         }
     }
-    if ((Test-Path 'C:\Windows\SysWOW64\libglapi_x86.dll') -and -not (Test-Path 'C:\Windows\SysWOW64\libglapi.dll')) {
-        Copy-Item 'C:\Windows\SysWOW64\libglapi_x86.dll' 'C:\Windows\SysWOW64\libglapi.dll' -Force -ErrorAction SilentlyContinue
-    }
+    Remove-Item 'C:\Windows\System32\d3d10umd.dll', 'C:\Windows\System32\libglapi.dll' -Force -ErrorAction SilentlyContinue
+    Remove-Item 'C:\Windows\SysWOW64\d3d10umd_x86.dll', 'C:\Windows\SysWOW64\libglapi_x86.dll', 'C:\Windows\SysWOW64\libglapi.dll' -Force -ErrorAction SilentlyContinue
     $icd32 = 'C:\Windows\SysWOW64\freedreno_icd.x86.json'
     if (Test-Path $icd32) {
         reg add "HKLM\SOFTWARE\WOW6432Node\Khronos\Vulkan\Drivers" /v $icd32 /t REG_DWORD /d 0 /f | Out-Null

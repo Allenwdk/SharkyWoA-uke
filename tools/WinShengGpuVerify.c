@@ -1,11 +1,12 @@
 /*
  * WinShengGpuVerify.c - Native ARM64 User-Mode Hardware Verifier (write-through).
  * Verifies:
- *   1. Native Freedreno D3D10/11 UMD (d3d10umd.dll OpenAdapter10_2)
- *   2. Native Freedreno D3D12 UMD (fd740_d3d12umd.dll OpenAdapter12)
- *   3. Native Turnip Vulkan 1.3 ICD (vulkan_freedreno.dll vk_icdGetInstanceProcAddr)
- *   4. Real Windows Battery API (GetSystemPowerStatus)
- *   5. Live D3D11CreateDevice(HARDWARE) on Qualcomm Adreno 740 GPU
+ *   1. Native Pure-DXVK D3D11 UMD (adreno740_d3d11umd.dll OpenAdapter10_2)
+ *   2. Native vkd3d-proton D3D12 UMD (adreno740_d3d12umd.dll OpenAdapter12)
+ *   3. Native Mesa 27.0 Turnip Vulkan 1.4 ICD (vulkan_freedreno.dll vk_icdGetInstanceProcAddr)
+ *   4. Native Mesa 27.0 Zink OpenGL 4.6 ICD (adreno740_ogl.dll DrvCreateContext)
+ *   5. Real Windows Battery API (GetSystemPowerStatus)
+ *   6. Live D3D11CreateDevice(HARDWARE) & D3D12CreateDevice on Qualcomm Adreno 740 GPU
  */
 #include <stdint.h>
 
@@ -156,12 +157,20 @@ void mainCRTStartup(void) {
 
     probe_kmd_escape();
 
-    HMODULE hUmd11 = LoadLibraryW(L"d3d10umd.dll");
+    HMODULE hUmd11 = LoadLibraryW(L"adreno740_d3d11umd.dll");
     DWORD e11 = hUmd11 ? 0 : GetLastError();
     LPVOID fn10 = hUmd11 ? GetProcAddress(hUmd11, "OpenAdapter10_2") : 0;
-    puts_raw("d3d10umd.dll="); puts_raw(hUmd11 ? "LOADED" : "FAIL");
+    puts_raw("adreno740_d3d11umd.dll="); puts_raw(hUmd11 ? "LOADED" : "FAIL");
     if (!hUmd11) { puts_raw(" gle="); put_u32(e11); }
     puts_raw(" OpenAdapter10_2="); puts_raw(fn10 ? "OK" : "MISSING");
+    puts_raw("\r\n");
+
+    HMODULE hOgl = LoadLibraryW(L"adreno740_ogl.dll");
+    DWORD eogl = hOgl ? 0 : GetLastError();
+    LPVOID fnOgl = hOgl ? GetProcAddress(hOgl, "DrvCreateContext") : 0;
+    puts_raw("adreno740_ogl.dll="); puts_raw(hOgl ? "LOADED" : "FAIL");
+    if (!hOgl) { puts_raw(" gle="); put_u32(eogl); }
+    puts_raw(" DrvCreateContext="); puts_raw(fnOgl ? "OK" : "MISSING");
     puts_raw("\r\n");
 
     HMODULE hUmd12 = LoadLibraryW(L"adreno740_d3d12umd.dll");

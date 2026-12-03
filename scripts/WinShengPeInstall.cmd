@@ -47,7 +47,12 @@ echo [4/5] Configuring UEFI Boot Manager bcdboot on %ESP% and testsigning...
 bcdboot W:\Windows /s %ESP% /f UEFI >> %LOG% 2>&1
 bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} testsigning on >> %LOG% 2>&1
 bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} nointegritychecks on >> %LOG% 2>&1
-bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} bootlog yes >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} recoveryenabled no >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} bootstatuspolicy ignoreallfailures >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} bootlog no >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} sos off >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} debug off >> %LOG% 2>&1
+bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {default} bootdebug off >> %LOG% 2>&1
 bcdedit /store %ESP%\EFI\Microsoft\Boot\BCD /set {bootmgr} timeout 3 >> %LOG% 2>&1
 
 echo [5/5] Disabling installer auto-boot on %SRC% so next UEFI boot enters Windows 11 directly...

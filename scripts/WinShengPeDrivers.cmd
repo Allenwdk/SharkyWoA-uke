@@ -31,11 +31,13 @@ robocopy "%payload%Firmware" "%systemDrivers%" /e /r:1 /w:1 >>"%log%" 2>&1
 if errorlevel 8 goto :finish
 
 set "phase=copy umds"
-echo [2/5] Copying Native D3D11 + D3D12 + Turnip Vulkan 1.3 UMDs to System32...
-copy /y "%payload%Drivers\WinAdreno740\d3d10umd.dll" "%target%\Windows\System32\" >>"%log%" 2>&1
-copy /y "%payload%Drivers\WinAdreno740\fd740_d3d12umd.dll" "%target%\Windows\System32\" >>"%log%" 2>&1
-copy /y "%payload%Drivers\WinAdreno740\vulkan_freedreno.dll" "%target%\Windows\System32\" >>"%log%" 2>&1
-copy /y "%payload%Drivers\WinAdreno740\freedreno_icd.aarch64.json" "%target%\Windows\System32\" >>"%log%" 2>&1
+echo [2/5] Copying Native Pure-DXVK D3D11 + D3D12 + Mesa 27.0 Turnip Vulkan 1.4 & Zink OpenGL 4.6 UMDs to System32...
+copy /y "%payload%Drivers\Adreno740\adreno740_d3d11umd.dll" "%target%\Windows\System32\" >>"%log%" 2>&1
+copy /y "%payload%Drivers\Adreno740\adreno740_d3d12umd.dll" "%target%\Windows\System32\" >>"%log%" 2>&1
+copy /y "%payload%Drivers\Adreno740\adreno740_ogl.dll" "%target%\Windows\System32\" >>"%log%" 2>&1
+copy /y "%payload%Drivers\Adreno740\vulkan_freedreno.dll" "%target%\Windows\System32\" >>"%log%" 2>&1
+copy /y "%payload%Drivers\Adreno740\freedreno_icd.aarch64.json" "%target%\Windows\System32\" >>"%log%" 2>&1
+del /f /q "%target%\Windows\System32\d3d10umd.dll" "%target%\Windows\System32\libglapi.dll" >>"%log%" 2>&1
 if not exist "%target%\WinSheng\logs\" mkdir "%target%\WinSheng\logs"
 copy /y "%payload%WinShengInit.ps1" "%target%\WinSheng\WinShengInit.ps1" >>"%log%" 2>&1
 
