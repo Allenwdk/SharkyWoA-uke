@@ -1,0 +1,1214 @@
+name: Build & Test Adreno740
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  LLVM_MINGW_TAG: "20261117"
+  LLVM_MINGW_DIR: "llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64"
+  LLVM_MINGW_URL: "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64.tar.xz"
+  MESA27_COMMIT: "3b45ed48e81f5237e66199add1d4aaa25150e270"
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_gpu_host.c drivers/adreno740/kmd/src/a740_sched.c drivers/adreno740/kmd/src/dp.c drivers/adreno740/umd/d3d12/fd740_d3d12umd.c -o /tmp/test_gpu && /tmp/test_gpu
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_dp_audio_host.c drivers/adreno740/kmd/src/dp.c -o /tmp/test_dp_audio && /tmp/test_dp_audio
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/tests/test_d3d11_video_host.c -o /tmp/test_d3d11_video && /tmp/test_d3d11_video
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/tests/test_d3d11_dxvk_host.c -o /tmp/test_d3d11_dxvk && /tmp/test_d3d11_dxvk
+
+  build-wddm-kmd-arm64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Locate or install VS ARM64 MSVC tools
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $armCl = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\arm64\cl.exe' -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $armCl) {
+              $vsInstaller = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+              $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+              $vsPath = & $vswhere -latest -products * -property installationPath | Select-Object -First 1
+              $p = Start-Process -FilePath $vsInstaller -ArgumentList @(
+                  'modify', '--installPath', "`"$vsPath`"", '--quiet', '--norestart', '--nocache',
+                  '--add', 'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+              ) -Wait -PassThru -NoNewWindow
+              if ($p.ExitCode -notin 0, 3010) { throw "vs_installer exited $($p.ExitCode)" }
+              $armCl = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\arm64\cl.exe' -ErrorAction SilentlyContinue |
+                  Sort-Object FullName -Descending | Select-Object -First 1
+          }
+          $msvcDir = $armCl.Directory.Parent.Parent.Parent.FullName
+          "MSVC_DIR=$msvcDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "MSVC ARM64: $msvcDir"
+
+      - name: Cache NuGet WDK/SDK packages
+        uses: actions/cache@v4
+        with:
+          path: C:\wdk_nuget
+          key: wdk-arm64-v1
+
+      - name: Install Windows SDK/WDK ARM64 via NuGet
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nugetDir = 'C:\wdk_nuget'
+          $kitsDir  = 'C:\winsheng_kits'
+          New-Item -ItemType Directory -Force -Path $nugetDir, $kitsDir | Out-Null
+          if (-not (Get-ChildItem $nugetDir -Directory -Filter 'Microsoft.Windows.WDK.ARM64*' -ErrorAction SilentlyContinue)) {
+            foreach ($pkg in @('Microsoft.Windows.SDK.CPP', 'Microsoft.Windows.SDK.CPP.arm64', 'Microsoft.Windows.WDK.ARM64')) {
+              nuget install $pkg -OutputDirectory $nugetDir -NonInteractive
+              if ($LASTEXITCODE -ne 0) { throw "nuget install $pkg failed" }
+            }
+          }
+          foreach ($pkgDir in (Get-ChildItem $nugetDir -Directory)) {
+            $cDir = Join-Path $pkgDir.FullName 'c'
+            if (Test-Path $cDir) { Copy-Item "$cDir\*" $kitsDir -Recurse -Force }
+          }
+          $kmVer = (Get-ChildItem (Join-Path $kitsDir 'Lib') -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'km\arm64\displib.lib') } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          $umRoot = $kitsDir
+          $umVer = (Get-ChildItem (Join-Path $umRoot 'Lib') -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'um\arm64\kernel32.lib') } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          if (-not $umVer) {
+            $umRoot = "${env:ProgramFiles(x86)}\Windows Kits\10"
+            $umVer = (Get-ChildItem (Join-Path $umRoot 'Lib') -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'um\arm64\kernel32.lib') } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          }
+          if (-not $umVer) {
+            $libHit = Get-ChildItem $nugetDir -Recurse -Filter 'kernel32.lib' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'arm64' } | Select-Object -First 1
+            if ($libHit) {
+              $umRoot = $libHit.Directory.Parent.Parent.Parent.Parent.FullName
+              $umVer  = $libHit.Directory.Parent.Parent.Name
+            }
+          }
+          "KITS_DIR=$kitsDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "KM_VER=$kmVer"     | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "UM_ROOT=$umRoot"   | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "UM_VER=$umVer"     | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Kits: KM=$kmVer ($kitsDir) UM=$umVer ($umRoot)"
+
+      - name: Compile Adreno740.sys (WDDM 2.7 ARM64 KMD) & fd740_d3d12umd.dll
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cl   = Join-Path $env:MSVC_DIR 'bin\Hostx64\arm64\cl.exe'
+          $link = Join-Path $env:MSVC_DIR 'bin\Hostx64\arm64\link.exe'
+          $kmInc = Join-Path $env:KITS_DIR "Include\$env:KM_VER"
+          $kmLib = Join-Path $env:KITS_DIR "Lib\$env:KM_VER"
+          $umInc = Join-Path $env:UM_ROOT "Include\$env:UM_VER"
+          $umLib = Join-Path $env:UM_ROOT "Lib\$env:UM_VER"
+          $msvcInc = Join-Path $env:MSVC_DIR 'include'
+          $msvcLib = Join-Path $env:MSVC_DIR 'lib\arm64'
+
+          $outDir = 'out\arm64'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          & clang --target=aarch64-pc-windows-msvc -c drivers\adreno740\kmd\src\smc_arm64.S -o "$outDir\scm_arm64.obj"
+          if ($LASTEXITCODE -ne 0) { throw "clang smc_arm64.S failed" }
+
+          $srcs = @('ddi.c','hw.c','eng.c','msm.c','disp.c','dp.c','a740_sched.c','log.c')
+          $objs = @("$outDir\scm_arm64.obj")
+          foreach ($s in $srcs) {
+            $obj = "$outDir\" + ($s -replace '\.c$','.obj')
+            & $cl /nologo /c /kernel /Zl /GS /Oi /O2 /W3 /D_ARM64_ /DARM64 /DNTDDI_VERSION=0x0A000010 /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DSHENG_3048x2032=1 `
+              /I"drivers\adreno740\kmd" /I"drivers\adreno740\kmd\src" /I"$kmInc\km" /I"$kmInc\km\crt" /I"$kmInc\shared" /I"$umInc\shared" /I"$umInc\um" /I"$msvcInc" `
+              "drivers\adreno740\kmd\src\$s" "/Fo$obj"
+            if ($LASTEXITCODE -ne 0) { throw "cl failed on $s" }
+            $objs += $obj
+          }
+
+          & $link /nologo /DRIVER /SUBSYSTEM:NATIVE,10.00 /ENTRY:DriverEntry /NODEFAULTLIB /INTEGRITYCHECK /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA `
+            "/LIBPATH:$kmLib\km\arm64" "/LIBPATH:$msvcLib" `
+            /OUT:"$outDir\Adreno740.sys" $objs ntoskrnl.lib hal.lib displib.lib libcntpr.lib ntstrsafe.lib BufferOverflowFastFailK.lib
+          if ($LASTEXITCODE -ne 0) { throw "link Adreno740.sys failed" }
+
+          & $cl /nologo /LD /O2 /W3 /I"drivers\adreno740\kmd" /I"$umInc\um" /I"$umInc\shared" /I"$umInc\ucrt" /I"$msvcInc" `
+            drivers\adreno740\umd\d3d12\fd740_d3d12umd.c /Fe:"$outDir\fd740_d3d12umd.dll" `
+            /link "/LIBPATH:$umLib\um\arm64" "/LIBPATH:$umLib\ucrt\arm64" "/LIBPATH:$msvcLib"
+          if ($LASTEXITCODE -ne 0) { throw "cl fd740_d3d12umd.dll failed" }
+
+          Copy-Item drivers\adreno740\kmd\Adreno740.inf "$outDir\Adreno740.inf"
+          Get-ChildItem $outDir | Select-Object Name, Length
+
+      - name: Compile & Run Native Windows WDDM D3D12 & D3D11 DXVK UMD Mock Tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $kmInc   = Join-Path $env:KITS_DIR "Include\$env:KM_VER"
+          $umInc   = Join-Path $env:UM_ROOT  "Include\$env:UM_VER"
+          $msvcInc = Join-Path $env:MSVC_DIR 'include'
+          $msvcLib64 = Join-Path $env:MSVC_DIR 'lib\x64'
+          $winKits = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $sdkVer64 = (Get-ChildItem (Join-Path $winKits 'Lib') -Directory |
+              Where-Object { Test-Path (Join-Path $_.FullName 'um\x64\kernel32.lib') } |
+              Sort-Object Name -Descending | Select-Object -First 1).Name
+          $umLib64   = Join-Path $winKits "Lib\$sdkVer64\um\x64"
+          $ucrtLib64 = Join-Path $winKits "Lib\$sdkVer64\ucrt\x64"
+          $ucrtInc64 = Join-Path $winKits "Include\$sdkVer64\ucrt"
+          $link64    = Join-Path $env:MSVC_DIR 'bin\Hostx64\x64\link.exe'
+
+          # 1) D3D12 vkd3d-proton UMD mock state-machine tests
+          New-Item -ItemType Directory -Force -Path 'out\d3d12_mock' | Out-Null
+          $commonFlags = @(
+            '--target=x86_64-pc-windows-msvc', '-O2', '-std=c++14', '-fno-exceptions', '-fno-rtti',
+            '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-missing-field-initializers',
+            '-Idrivers/adreno740/umd/d3d12', '-Idrivers/adreno740/kmd', '-Idrivers/adreno740/kmd/src',
+            "-isystem$kmInc\um", "-isystem$kmInc\shared", "-isystem$kmInc\km",
+            "-isystem$umInc\um", "-isystem$umInc\shared", "-isystem$ucrtInc64", "-isystem$msvcInc"
+          )
+          & clang++ @commonFlags -c drivers/adreno740/umd/d3d12/adreno740_d3d12umd.cpp -o out/d3d12_mock/adreno740_d3d12umd.obj
+          if ($LASTEXITCODE -ne 0) { throw "clang++ adreno740_d3d12umd.cpp failed" }
+          & clang++ @commonFlags -Werror -c drivers/adreno740/tests/test_d3d12_umd_mock.cpp -o out/d3d12_mock/test_d3d12_umd_mock.obj
+          if ($LASTEXITCODE -ne 0) { throw "clang++ test_d3d12_umd_mock.cpp failed" }
+          & $link64 /nologo /SUBSYSTEM:CONSOLE /OUT:out\d3d12_mock\test_d3d12_umd_mock.exe `
+            out\d3d12_mock\test_d3d12_umd_mock.obj out\d3d12_mock\adreno740_d3d12umd.obj `
+            "/LIBPATH:$msvcLib64" "/LIBPATH:$umLib64" "/LIBPATH:$ucrtLib64" `
+            kernel32.lib user32.lib gdi32.lib advapi32.lib libcmt.lib libucrt.lib libvcruntime.lib
+          if ($LASTEXITCODE -ne 0) { throw "link test_d3d12_umd_mock.exe failed" }
+          & .\out\d3d12_mock\test_d3d12_umd_mock.exe
+          if ($LASTEXITCODE -ne 0) { throw "test_d3d12_umd_mock.exe failed with exit code $LASTEXITCODE" }
+
+          # 2) Pure-DXVK D3D11 UMD + 81/81 Video DDI + ShaderCache native Windows mock tests
+          New-Item -ItemType Directory -Force -Path 'out\d3d11_mock' | Out-Null
+          if (-not (Test-Path 'C:\vk_headers\include\vulkan\vulkan.h')) {
+            git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers.git C:\vk_headers
+            if ($LASTEXITCODE -ne 0) { throw "git clone Vulkan-Headers failed" }
+          }
+          $d11Common = @(
+            '--target=x86_64-pc-windows-msvc', '-O2',
+            '-DVK_USE_PLATFORM_WIN32_KHR', '-DTRITON_BUILD_COMMON_TRANSLATION_LAYER',
+            '-D_CRT_SECURE_NO_WARNINGS',
+            '-Wno-unknown-pragmas', '-Wno-macro-redefined', '-Wno-ignored-attributes',
+            '-Idrivers/adreno740/umd/d3d11', '-Idrivers/adreno740/umd/d3d11/include/winddk', '-Idrivers/adreno740/umd/d3d11/thirdparty/triton',
+            '-Idrivers/adreno740/kmd', '-Idrivers/adreno740/kmd/src',
+            '-isystemC:\vk_headers\include',
+            "-isystem$kmInc\um", "-isystem$kmInc\shared", "-isystem$kmInc\km",
+            "-isystem$umInc\um", "-isystem$umInc\shared", "-isystem$ucrtInc64", "-isystem$msvcInc"
+          )
+          & clang @d11Common -std=gnu17 -c drivers/adreno740/umd/d3d11/a740_adapter.c -o out/d3d11_mock/a740_adapter.obj
+          if ($LASTEXITCODE -ne 0) { throw "clang a740_adapter.c failed" }
+          & clang @d11Common -std=gnu17 -c drivers/adreno740/umd/d3d11/a740_vk_bootstrap.c -o out/d3d11_mock/a740_vk_bootstrap.obj
+          if ($LASTEXITCODE -ne 0) { throw "clang a740_vk_bootstrap.c failed" }
+          & clang++ @d11Common -std=gnu++17 -fno-exceptions -fno-rtti -c drivers/adreno740/umd/d3d11/a740_d11_video.cpp -o out/d3d11_mock/a740_d11_video.obj
+          if ($LASTEXITCODE -ne 0) { throw "clang++ a740_d11_video.cpp failed" }
+          & clang++ @d11Common -std=gnu++17 -fno-exceptions -fno-rtti -Wall -Wextra -Werror -Wno-unused-parameter -c drivers/adreno740/tests/test_d3d11_dxvk_umd_mock.cpp -o out/d3d11_mock/test_d3d11_dxvk_umd_mock.obj
+          if ($LASTEXITCODE -ne 0) { throw "clang++ test_d3d11_dxvk_umd_mock.cpp failed" }
+          & $link64 /nologo /SUBSYSTEM:CONSOLE /OUT:out\d3d11_mock\test_d3d11_dxvk_umd_mock.exe `
+            out\d3d11_mock\test_d3d11_dxvk_umd_mock.obj out\d3d11_mock\a740_adapter.obj `
+            out\d3d11_mock\a740_vk_bootstrap.obj out\d3d11_mock\a740_d11_video.obj `
+            "/LIBPATH:$msvcLib64" "/LIBPATH:$umLib64" "/LIBPATH:$ucrtLib64" `
+            kernel32.lib user32.lib gdi32.lib advapi32.lib libcmt.lib libucrt.lib libvcruntime.lib
+          if ($LASTEXITCODE -ne 0) { throw "link test_d3d11_dxvk_umd_mock.exe failed" }
+          & .\out\d3d11_mock\test_d3d11_dxvk_umd_mock.exe
+          if ($LASTEXITCODE -ne 0) { throw "test_d3d11_dxvk_umd_mock.exe failed with exit code $LASTEXITCODE" }
+
+      - name: Upload ARM64 GPU WDDM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: adreno740-arm64
+          path: |
+            out/arm64/Adreno740.sys
+            out/arm64/fd740_d3d12umd.dll
+            out/arm64/Adreno740.inf
+
+  build-d3d11-dxvk-arm64x:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Install build tools & llvm-mingw (LLVM 23 ARM64X)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make glslang-tools python3 curl xz-utils unzip git
+          curl -fsSL "$LLVM_MINGW_URL" | tar -xJ -C /tmp
+          echo "/tmp/$LLVM_MINGW_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch WDK/SDK headers & anonymix007/dxvk@umd
+        run: |
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.WDK.ARM64/10.0.26100.2454 -o /tmp/wdk.zip
+          unzip -q -o /tmp/wdk.zip 'c/Include/*' -d /tmp/wdk
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.26100.2454 -o /tmp/sdk.zip
+          unzip -q -o /tmp/sdk.zip 'c/Include/*' -d /tmp/wdk
+
+          git clone --depth 1 --branch umd https://github.com/anonymix007/dxvk.git /tmp/dxvk-umd
+          git -C /tmp/dxvk-umd submodule update --init --recursive --depth 1 include/vulkan include/spirv subprojects/dxbc-spirv
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d11/apply_dxvk_adreno740.py" /tmp/dxvk-umd
+
+      - name: Cross-compile adreno740_d3d11umd.dll (ARM64X Global Pure-DXVK + 7 Iris Video Profiles)
+        run: |
+          WDK_INC=$(ls -d /tmp/wdk/c/Include/* | head -n 1)
+          make -C "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d11" -j"$(nproc)" \
+            PREFIX=aarch64-w64-mingw32 \
+            EXTRA_FLAGS=-marm64x \
+            UMD_NAME=adreno740_d3d11umd \
+            DXVK_PATH=/tmp/dxvk-umd \
+            WDK_INC="$WDK_INC" \
+            BUILD_DIR=/tmp/build-d3d11-arm64x
+
+          mkdir -p "$GITHUB_WORKSPACE/out/d3d11-dxvk-arm64x"
+          cp -v /tmp/build-d3d11-arm64x/dist/adreno740_d3d11umd.dll \
+            "$GITHUB_WORKSPACE/out/d3d11-dxvk-arm64x/adreno740_d3d11umd.dll"
+          ls -lh "$GITHUB_WORKSPACE/out/d3d11-dxvk-arm64x/"
+
+          python3 - "$GITHUB_WORKSPACE/out/d3d11-dxvk-arm64x/adreno740_d3d11umd.dll" \
+                    "/tmp/build-d3d11-arm64x/adreno740_d3d11umd.dll" << 'VERIFY_DXVK_ARM64X'
+          import re, subprocess, sys
+          path, unstripped = sys.argv[1], sys.argv[2]
+          data = open(path, "rb").read()
+          print(f"VERIFY adreno740_d3d11umd.dll (ARM64X Pure-DXVK): size={len(data)} B ({len(data)/(1024*1024):.2f} MB)")
+          assert len(data) >= 4 * 1024 * 1024, f"adreno740_d3d11umd.dll unexpectedly small ({len(data)} B)!"
+          for s in (
+              b"vulkan_freedreno.dll",
+              b"DXVK_SHADER_CACHE_PATH",
+              b"\\Adreno740\\shader_cache",
+              b"d3d11video: RetrieveSubObject",
+              b"QcomIris",
+          ):
+              assert s in data, f"adreno740_d3d11umd.dll missing {s!r}"
+          for bad_s in (b"droidvm_vulkan.dll", b"d3d10umd.dll"):
+              assert bad_s not in data, f"FORBIDDEN string {bad_s!r} found in adreno740_d3d11umd.dll!"
+          lc = subprocess.check_output(["llvm-readobj", "--coff-load-config", path], text=True, errors="ignore")
+          assert "CHPEMetadataPointer" in lc or "DynamicValueRelocTable" in lc, f"Missing ARM64X hybrid metadata!\n{lc}"
+          exp = subprocess.check_output(["llvm-readobj", "--coff-exports", path], text=True, errors="ignore")
+          assert re.search(r"Name:\s*OpenAdapter10_2\b", exp), f"Missing undecorated OpenAdapter10_2!\n{exp}"
+          assert "OpenAdapter10_2@" not in exp, f"Decorated OpenAdapter10_2@ found!\n{exp}"
+          imp = subprocess.check_output(["llvm-readobj", "--coff-imports", path], text=True, errors="ignore")
+          imported_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", imp, re.I)))
+          print("Imported DLLs (ARM64X D3D11 DXVK):", imported_dlls)
+          for forbidden in (
+              "d3d11.dll", "dxgi.dll", "vulkan-1.dll", "droidvm_vulkan.dll",
+              "libwinpthread-1.dll", "libc++.dll", "libstdc++-6.dll",
+          ):
+              assert forbidden not in imported_dlls, f"FORBIDDEN IMPORT {forbidden} in adreno740_d3d11umd.dll!"
+
+          proc = subprocess.Popen(["llvm-objdump", "-d", unstripped], stdout=subprocess.PIPE, text=True)
+          cur, prev, worst_bridge, worst_all, bad = "?", "", (0, ""), (0, ""), []
+          for line in proc.stdout:
+              m = re.match(r"^[0-9a-f]+ <([^>]+)>:", line)
+              if m: cur, prev = m.group(1), ""; continue
+              if "__chkstk" in line:
+                  m2 = re.search(r"mov\s+x15,\s*#0x([0-9a-f]+)", prev)
+                  if m2:
+                      sz = int(m2.group(1), 16) * 16
+                      if sz > worst_all[0]: worst_all = (sz, cur)
+                      is_bridge = (cur.startswith("a740_") or cur.startswith("#a740_") or
+                                   cur.startswith("triton") or cur.startswith("#triton") or
+                                   cur in ("OpenAdapter10_2", "#OpenAdapter10_2"))
+                      if is_bridge and sz > worst_bridge[0]: worst_bridge = (sz, cur)
+                      cap = 16384 if is_bridge else 65536
+                      if sz > cap: bad.append((sz, cur, cap))
+              prev = line
+          proc.wait()
+          print(f"STACK GATE adreno740_d3d11umd.dll (ARM64X): bridge_max={worst_bridge[0]} B ({worst_bridge[1]}), overall_max={worst_all[0]} B ({worst_all[1]}), violations={len(bad)}")
+          for sz, fn, cap in sorted(bad, reverse=True):
+              print(f"  FAIL: adreno740_d3d11umd.dll:{fn} frame={sz} B > {cap} B")
+          if bad:
+              sys.exit(1)
+          print("ARM64X Pure-DXVK D3D11 UMD fully verified!")
+          VERIFY_DXVK_ARM64X
+
+      - name: Upload Adreno 740 Pure-DXVK D3D11 UMD ARM64X artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: adreno740-d3d11-dxvk-arm64x
+          path: |
+            out/d3d11-dxvk-arm64x/adreno740_d3d11umd.dll
+
+  build-d3d11-dxvk-x86-wow64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Install build tools & llvm-mingw (i686 WOW64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make glslang-tools python3 curl xz-utils unzip git
+          curl -fsSL "$LLVM_MINGW_URL" | tar -xJ -C /tmp
+          echo "/tmp/$LLVM_MINGW_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch WDK/SDK headers & anonymix007/dxvk@umd
+        run: |
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.WDK.ARM64/10.0.26100.2454 -o /tmp/wdk.zip
+          unzip -q -o /tmp/wdk.zip 'c/Include/*' -d /tmp/wdk
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.26100.2454 -o /tmp/sdk.zip
+          unzip -q -o /tmp/sdk.zip 'c/Include/*' -d /tmp/wdk
+
+          git clone --depth 1 --branch umd https://github.com/anonymix007/dxvk.git /tmp/dxvk-umd
+          git -C /tmp/dxvk-umd submodule update --init --recursive --depth 1 include/vulkan include/spirv subprojects/dxbc-spirv
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d11/apply_dxvk_adreno740.py" /tmp/dxvk-umd
+
+      - name: Cross-compile adreno740_d3d11umd_x86.dll (32-bit x86 WOW64 Global Pure-DXVK)
+        run: |
+          WDK_INC=$(ls -d /tmp/wdk/c/Include/* | head -n 1)
+          make -C "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d11" -j"$(nproc)" \
+            PREFIX=i686-w64-mingw32 \
+            EXTRA_LDFLAGS="-Wl,--kill-at -Wl,--enable-stdcall-fixup" \
+            UMD_NAME=adreno740_d3d11umd_x86 \
+            DXVK_PATH=/tmp/dxvk-umd \
+            WDK_INC="$WDK_INC" \
+            BUILD_DIR=/tmp/build-d3d11-x86
+
+          mkdir -p "$GITHUB_WORKSPACE/out/d3d11-dxvk-x86-wow64"
+          cp -v /tmp/build-d3d11-x86/dist/adreno740_d3d11umd_x86.dll \
+            "$GITHUB_WORKSPACE/out/d3d11-dxvk-x86-wow64/adreno740_d3d11umd_x86.dll"
+          ls -lh "$GITHUB_WORKSPACE/out/d3d11-dxvk-x86-wow64/"
+
+          python3 - "$GITHUB_WORKSPACE/out/d3d11-dxvk-x86-wow64/adreno740_d3d11umd_x86.dll" << 'VERIFY_DXVK_X86'
+          import re, subprocess, sys
+          path = sys.argv[1]
+          data = open(path, "rb").read()
+          print(f"VERIFY adreno740_d3d11umd_x86.dll (x86 WOW64 Pure-DXVK): size={len(data)} B ({len(data)/(1024*1024):.2f} MB)")
+          assert len(data) >= 2 * 1024 * 1024, f"adreno740_d3d11umd_x86.dll unexpectedly small ({len(data)} B)!"
+          for s in (
+              b"vulkan_freedreno_x86.dll",
+              b"DXVK_SHADER_CACHE_PATH",
+              b"\\Adreno740\\shader_cache",
+              b"d3d11video: RetrieveSubObject",
+              b"QcomIris",
+          ):
+              assert s in data, f"adreno740_d3d11umd_x86.dll missing {s!r}"
+          for bad_s in (b"droidvm_vulkan.dll", b"d3d10umd"):
+              assert bad_s not in data, f"FORBIDDEN string {bad_s!r} found in adreno740_d3d11umd_x86.dll!"
+          hdr = subprocess.check_output(["llvm-readobj", "--file-headers", path], text=True, errors="ignore")
+          assert "IMAGE_FILE_MACHINE_I386" in hdr, f"adreno740_d3d11umd_x86.dll is not PE32 i386!\n{hdr}"
+          exp = subprocess.check_output(["llvm-readobj", "--coff-exports", path], text=True, errors="ignore")
+          assert re.search(r"Name:\s*OpenAdapter10_2\b", exp), f"Missing undecorated OpenAdapter10_2!\n{exp}"
+          assert "OpenAdapter10_2@" not in exp, f"Decorated OpenAdapter10_2@ found!\n{exp}"
+          imp = subprocess.check_output(["llvm-readobj", "--coff-imports", path], text=True, errors="ignore")
+          imported_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", imp, re.I)))
+          print("Imported DLLs (x86 WOW64 D3D11 DXVK):", imported_dlls)
+          for forbidden in (
+              "d3d11.dll", "dxgi.dll", "vulkan-1.dll", "droidvm_vulkan.dll",
+              "libwinpthread-1.dll", "libc++.dll", "libstdc++-6.dll",
+          ):
+              assert forbidden not in imported_dlls, f"FORBIDDEN IMPORT {forbidden} in adreno740_d3d11umd_x86.dll!"
+          print("PE32 i386 Pure-DXVK D3D11 UMD fully verified!")
+          VERIFY_DXVK_X86
+
+      - name: Upload Adreno 740 Pure-DXVK D3D11 UMD 32-bit x86 WOW64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: adreno740-d3d11-dxvk-x86-wow64
+          path: |
+            out/d3d11-dxvk-x86-wow64/adreno740_d3d11umd_x86.dll
+
+  build-mesa-turnip-ogl-arm64x:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Install Meson, Ninja & llvm-mingw (LLVM 23 ARM64X)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-pip ninja-build python3-mako python3-yaml python3-packaging \
+            bison flex pkg-config glslang-tools curl xz-utils unzip git
+          pip3 install --break-system-packages 'meson>=1.5.0'
+          curl -fsSL "$LLVM_MINGW_URL" | tar -xJ -C /tmp
+          echo "/tmp/$LLVM_MINGW_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Clone Mesa 27.0 (3b45ed48) & apply Adreno 740 Turnip Vulkan 1.4 + Zink OpenGL 4.6 overlay
+        run: |
+          git clone --depth 1 https://github.com/microsoft/DirectX-Headers.git /tmp/DirectX-Headers
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.WDK.ARM64/10.0.26100.2454 -o /tmp/wdk.zip
+          unzip -q -o /tmp/wdk.zip 'c/Include/*' -d /tmp/wdk
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.26100.2454 -o /tmp/sdk.zip
+          unzip -q -o /tmp/sdk.zip 'c/Include/*' -d /tmp/wdk
+          mkdir -p /tmp/wdk_shims/netinet /tmp/wdk_shims/arpa /tmp/wdk_shims/sys
+          printf '#pragma once\n' > /tmp/wdk_shims/dxmini.h
+          printf '#pragma once\n#define Z_FINISH 4\ntypedef void *gzFile;\nstatic inline gzFile gzopen(const char *p, const char *m) { (void)p;(void)m; return (gzFile)0; }\nstatic inline int gzwrite(gzFile f, const void *b, unsigned l) { (void)f;(void)b;(void)l; return 0; }\nstatic inline int gzflush(gzFile f, int fl) { (void)f;(void)fl; return 0; }\nstatic inline const char *gzerror(gzFile f, int *e) { (void)f; if (e) *e = 0; return ""; }\nstatic inline int gzclose(gzFile f) { (void)f; return 0; }\n' > /tmp/wdk_shims/zlib.h
+          printf '#pragma once\n#include <winsock2.h>\n#include <ws2tcpip.h>\n' > /tmp/wdk_shims/netinet/in.h
+          printf '#pragma once\n#include <winsock2.h>\n#include <ws2tcpip.h>\n' > /tmp/wdk_shims/arpa/inet.h
+          printf '#pragma once\n#include <winsock2.h>\n#include <ws2tcpip.h>\n' > /tmp/wdk_shims/sys/socket.h
+
+          rm -rf /tmp/mesa27 && mkdir -p /tmp/mesa27
+          git init /tmp/mesa27
+          git -C /tmp/mesa27 remote add origin https://gitlab.freedesktop.org/mesa/mesa.git
+          git -C /tmp/mesa27 fetch --depth 1 origin "$MESA27_COMMIT"
+          git -C /tmp/mesa27 checkout FETCH_HEAD
+          cp -a "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/overlay/src/freedreno/drm/wddm" /tmp/mesa27/src/freedreno/drm/
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_turnip_27.py" /tmp/mesa27
+          python3 - << 'PATCH_M27_ARM64X'
+          import glob
+          from pathlib import Path
+          wdk_inc = sorted(glob.glob("/tmp/wdk/c/Include/*"))[0]
+          p = Path("/tmp/mesa27/meson.build")
+          t = p.read_text()
+          extra = (
+              "  pre_args += [\n"
+              "    '-I/tmp/DirectX-Headers/include',\n"
+              f"    '-idirafter{wdk_inc}/shared',\n"
+              f"    '-idirafter{wdk_inc}/um',\n"
+              f"    '-idirafter{wdk_inc}/km',\n"
+              "    '-idirafter/tmp/wdk_shims',\n"
+              "    '-Wno-error=int-conversion',\n"
+              "    '-Wno-error=incompatible-pointer-types',\n"
+              "  ]\n"
+          )
+          anchor = "    '-DFD_WDDM',\n  ]\nendif\n"
+          assert anchor in t, "mesa27 meson.build FD_WDDM anchor missing"
+          p.write_text(t.replace(anchor, "    '-DFD_WDDM',\n  ]\n" + extra + "endif\n", 1))
+          PATCH_M27_ARM64X
+
+      - name: Cross-compile Mesa 27.0 Turnip Vulkan 1.4 & Zink OpenGL 4.6 WGL (ARM64X zero-translation fat DLLs)
+        run: |
+          cat > /tmp/arm64x-clang << 'EOF'
+          #!/bin/sh
+          for a in "$@"; do
+            case "$a" in
+              -E|-M|-MM|-dM|--version|-v|-print-*) exec aarch64-w64-mingw32-clang "$@" ;;
+            esac
+          done
+          exec aarch64-w64-mingw32-clang -marm64x "$@"
+          EOF
+          cat > /tmp/arm64x-clang++ << 'EOF'
+          #!/bin/sh
+          is_compile=0
+          is_ep=0
+          out_obj=""
+          prev=""
+          for a in "$@"; do
+            case "$a" in
+              -E|-M|-MM|-dM|--version|-v|-print-*) exec aarch64-w64-mingw32-clang++ "$@" ;;
+              -c) is_compile=1 ;;
+              *entrypoints*.cc|*entrypoints*.cpp) is_ep=1 ;;
+            esac
+            if [ "$prev" = "-o" ]; then out_obj="$a"; fi
+            prev="$a"
+          done
+          if [ "$is_compile" = "1" ] && [ "$is_ep" = "1" ] && [ -n "$out_obj" ]; then
+            tmp_ec_obj="/tmp/arm64ec_ep_$$.obj"
+            alt_hdr="/tmp/arm64ec_ep_alt_$$.h"
+            arm64ec-w64-mingw32-clang++ "$@" -o "$tmp_ec_obj" || exit $?
+            python3 - "$tmp_ec_obj" "$alt_hdr" << 'PYEOF'
+          import re, subprocess, sys
+          obj, hdr = sys.argv[1], sys.argv[2]
+          out = subprocess.check_output(["llvm-nm", "-u", "--format=just-symbols", obj], text=True, errors="ignore")
+          syms = sorted({s.strip().lstrip("#") for s in out.splitlines() if re.match(r"^#?_Z\d+tu_", s.strip())})
+          assert len(syms) > 100, f"Expected >100 tu_ C++ entrypoint symbols in {obj}, got {len(syms)}"
+          with open(hdr, "w", encoding="utf-8") as f:
+              f.write("#if defined(_M_ARM64EC) || defined(__arm64ec__)\n")
+              for i in range(0, len(syms), 32):
+                  chunk = " ".join(f"/alternatename:{s}=vk_entrypoint_stub /alternatename:#{s}=#vk_entrypoint_stub" for s in syms[i:i+32])
+                  f.write(f'__asm__(".section .drectve,\\"yn\\"\\n.ascii \\" {chunk} \\"\\n");\n')
+              f.write("#endif\n")
+          print(f"[arm64ec-ep] generated {len(syms)} /alternatename entries for {obj}", file=sys.stderr)
+          PYEOF
+            aarch64-w64-mingw32-clang++ -marm64x -include "$alt_hdr" "$@"
+            rc=$?
+            rm -f "$tmp_ec_obj" "$alt_hdr"
+            exit $rc
+          fi
+          exec aarch64-w64-mingw32-clang++ -marm64x "$@"
+          EOF
+          chmod +x /tmp/arm64x-clang /tmp/arm64x-clang++
+          cat > /tmp/arm64x-mingw.ini << 'EOF'
+          [binaries]
+          c = '/tmp/arm64x-clang'
+          cpp = '/tmp/arm64x-clang++'
+          ar = 'llvm-ar'
+          strip = 'llvm-strip'
+          windres = 'aarch64-w64-mingw32-windres'
+          pkg-config = 'pkg-config'
+          [built-in options]
+          c_link_args = ['-Wl,--allow-multiple-definition']
+          cpp_link_args = ['-Wl,--allow-multiple-definition']
+          [host_machine]
+          system = 'windows'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+          EOF
+
+          cd /tmp/mesa27
+          # 1) Turnip Vulkan 1.4 ICD (ARM64X)
+          meson setup build-turnip27-arm64x --cross-file /tmp/arm64x-mingw.ini \
+            -Dbuildtype=release -Dplatforms=windows \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno -Dfreedreno-kmds=msm \
+            -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
+            -Dglx=disabled -Dllvm=disabled -Dspirv-tools=disabled \
+            -Dmicrosoft-clc=disabled -Dvideo-codecs= -Dzstd=disabled \
+            -Dzlib=disabled -Dexpat=disabled -Dxmlconfig=disabled \
+            -Dbuild-tests=false -Dshader-cache=enabled
+          ninja -C build-turnip27-arm64x -j"$(nproc)" \
+            src/freedreno/vulkan/vulkan_freedreno.dll \
+            src/freedreno/vulkan/freedreno_icd.aarch64.json
+
+          # 2) Mesa 27.0 Zink OpenGL 4.6 WGL ICD (ARM64X, zero external libglapi.dll!)
+          meson setup build-zink27-arm64x --cross-file /tmp/arm64x-mingw.ini \
+            -Dbuildtype=release -Dplatforms=windows \
+            -Dgallium-drivers=zink \
+            -Dvulkan-drivers= \
+            -Dgallium-wgl-dll-name=adreno740_ogl \
+            -Dopengl=true -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
+            -Dglx=disabled -Dllvm=disabled -Dspirv-tools=disabled \
+            -Dmicrosoft-clc=disabled -Dvideo-codecs= -Dzstd=disabled \
+            -Dzlib=disabled -Dexpat=disabled -Dxmlconfig=disabled \
+            -Dbuild-tests=false -Dshader-cache=enabled
+          ninja -C build-zink27-arm64x -j"$(nproc)" \
+            src/gallium/targets/wgl/adreno740_ogl.dll
+
+          mkdir -p "$GITHUB_WORKSPACE/out/mesa-arm64x"
+          cp -v /tmp/mesa27/build-turnip27-arm64x/src/freedreno/vulkan/vulkan_freedreno.dll "$GITHUB_WORKSPACE/out/mesa-arm64x/vulkan_freedreno.dll"
+          cp -v /tmp/mesa27/build-zink27-arm64x/src/gallium/targets/wgl/adreno740_ogl.dll "$GITHUB_WORKSPACE/out/mesa-arm64x/adreno740_ogl.dll"
+          python3 - /tmp/mesa27/build-turnip27-arm64x/src/freedreno/vulkan/freedreno_icd.aarch64.json "$GITHUB_WORKSPACE/out/mesa-arm64x/freedreno_icd.aarch64.json" << 'FIX_JSON'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          d["ICD"]["library_path"] = "C:\\Windows\\System32\\vulkan_freedreno.dll"
+          assert d["ICD"]["api_version"].startswith("1.4."), f"Expected Vulkan 1.4 ICD, got {d['ICD']}"
+          json.dump(d, open(sys.argv[2], "w"), indent=4)
+          print(open(sys.argv[2]).read())
+          FIX_JSON
+          ls -lh "$GITHUB_WORKSPACE/out/mesa-arm64x/"
+
+          python3 - "$GITHUB_WORKSPACE/out/mesa-arm64x" << 'VERIFY_ARM64X'
+          import os, re, subprocess, sys
+          d = sys.argv[1]
+          checks = [
+              ("vulkan_freedreno.dll", 12 * 1024 * 1024,
+               [b"Turnip Adreno", b"wddm://adreno740", b"D3D11CreateDeviceAndSwapChain", b"\\Adreno740\\shader_cache"],
+               ("vk_icdGetInstanceProcAddr", "vk_icdNegotiateLoaderICDInterfaceVersion")),
+              ("adreno740_ogl.dll", 10 * 1024 * 1024,
+               [b"vulkan_freedreno.dll", b"\\Adreno740\\shader_cache", b"zink"],
+               ("DrvValidateVersion", "DrvCreateContext", "DrvSwapBuffers")),
+          ]
+          for fname, min_sz, must_have, must_exports in checks:
+              p = os.path.join(d, fname)
+              data = open(p, "rb").read()
+              print(f"VERIFY {fname} (Mesa 27.0 ARM64X): size={len(data)} B ({len(data)/(1024*1024):.2f} MB)")
+              assert len(data) >= min_sz, f"{fname} too small ({len(data)} < {min_sz})"
+              for s in must_have:
+                  assert s in data, f"{fname} missing {s!r}"
+              lc = subprocess.check_output(["llvm-readobj", "--coff-load-config", p], text=True, errors="ignore")
+              assert "CHPEMetadataPointer" in lc or "DynamicValueRelocTable" in lc, f"{fname} missing ARM64X hybrid metadata!\n{lc}"
+              exp = subprocess.check_output(["llvm-readobj", "--coff-exports", p], text=True, errors="ignore")
+              for ex in must_exports:
+                  assert ex in exp, f"{fname} missing export {ex}"
+              print(f"  [OK] {fname} ARM64X hybrid load-config & exports verified")
+
+          # Verify adreno740_ogl.dll (Mesa 27.0 Zink) has ZERO vulkan-1.dll or libglapi.dll imports
+          ogl_imp = subprocess.check_output(["llvm-readobj", "--coff-imports", os.path.join(d, "adreno740_ogl.dll")], text=True, errors="ignore")
+          ogl_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", ogl_imp, re.I)))
+          print("Imported DLLs (ARM64X Mesa 27.0 Zink OpenGL):", ogl_dlls)
+          for forbidden in ("vulkan-1.dll", "libglapi.dll", "libwinpthread-1.dll"):
+              assert forbidden not in ogl_dlls, f"FORBIDDEN IMPORT {forbidden} in adreno740_ogl.dll!"
+
+          syms = subprocess.check_output(["llvm-objdump", "-t", os.path.join(d, "vulkan_freedreno.dll")], text=True, errors="ignore")
+          for sym in ("tu_CreateInstance", "tu_CreateDevice", "tu_physical_device_init", "tu_knl_drm_msm_load", "ir3_compile_shader_nir"):
+              assert sym in syms, f"vulkan_freedreno.dll missing Turnip symbol {sym}!"
+
+          # Hard gate: verify BOTH ARM64 and ARM64EC entrypoint tables in vulkan_freedreno.dll are populated
+          # (guards against LLVM ARM64EC COFF weak-symbol zeroing that breaks all x64 DX11/DX12/Vulkan apps!)
+          import struct
+          vk_path = os.path.join(d, "vulkan_freedreno.dll")
+          vk_data = open(vk_path, "rb").read()
+          pe_off = struct.unpack_from("<I", vk_data, 0x3c)[0]
+          nsec = struct.unpack_from("<H", vk_data, pe_off + 6)[0]
+          opt_sz = struct.unpack_from("<H", vk_data, pe_off + 20)[0]
+          img_base = struct.unpack_from("<Q", vk_data, pe_off + 48)[0]
+          vk_secs = [struct.unpack_from("<IIII", vk_data, pe_off + 24 + opt_sz + i * 40 + 8) for i in range(nsec)]
+          def vk_rva2off(rva):
+              for vsz, va, rsz, ra in vk_secs:
+                  if va <= rva < va + max(vsz, rsz):
+                      return ra + (rva - va)
+              return None
+          nm_out = subprocess.check_output(["llvm-nm", vk_path], text=True, errors="ignore")
+          stub_vas = set()
+          ep_tables = {}
+          for line in nm_out.splitlines():
+              parts = line.split()
+              if len(parts) == 3:
+                  if parts[2] in ("vk_entrypoint_stub", "#vk_entrypoint_stub"):
+                      stub_vas.add(int(parts[0], 16))
+                  elif parts[1] == "R" and parts[2] in (
+                      "tu_instance_entrypoints", "tu_physical_device_entrypoints",
+                      "tu_device_entrypoints", "tu_device_entrypoints_a7xx",
+                      "vk_common_instance_entrypoints", "vk_common_device_entrypoints",
+                      "wsi_instance_entrypoints",
+                  ):
+                      ep_tables.setdefault(parts[2], []).append(int(parts[0], 16) - img_base)
+          for tname, rvas in sorted(ep_tables.items()):
+              assert len(rvas) == 2, f"Expected 2 slices (ARM64 + ARM64EC) for {tname}, got {len(rvas)}"
+              counts = []
+              for rva in rvas:
+                  vals = struct.unpack_from("<34Q", vk_data, vk_rva2off(rva))
+                  real_cnt = sum(1 for v in vals if v != 0 and v not in stub_vas)
+                  counts.append(real_cnt)
+              print(f"  [EP-GATE] {tname}: slice real-fn counts = {counts}")
+              assert all(c > 0 for c in counts) and counts[0] == counts[1], (
+                  f"FATAL: ARM64/ARM64EC entrypoint mismatch in {tname}: {counts} (stub_vas={[hex(x) for x in stub_vas]})"
+              )
+          print("  [OK] vulkan_freedreno.dll ARM64 + ARM64EC Vulkan entrypoint parity gate passed!")
+
+          # Hard gate: verify Clang did NOT dead-code-eliminate tu_enumerate_devices() via util/libdrm.h NULL stub!
+          enum_sym = next((tok for line in syms.splitlines() for tok in line.split() if "tu_enumerate_devices" in tok), "_Z20tu_enumerate_devicesP11vk_instance")
+          enum_asm = subprocess.check_output(
+              ["llvm-objdump", "-d", f"--disassemble-symbols={enum_sym}",
+               os.path.join(d, "vulkan_freedreno.dll")],
+              text=True, errors="ignore",
+          )
+          assert "drmGetVersion" in enum_asm, f"FATAL: {enum_sym} missing drmGetVersion call!\n{enum_asm}"
+          assert "tu_knl_drm_msm_load" in enum_asm, f"FATAL: {enum_sym} missing tu_knl_drm_msm_load call!\n{enum_asm}"
+          print(f"  [OK] vulkan_freedreno.dll {enum_sym} live-calls drmGetVersion + tu_knl_drm_msm_load")
+
+          # Hard gate: Windows ARM64 EL0 traps mrs CTR_EL0 and dc cvac/civac with 0xC000001D!
+          for dll in ("vulkan_freedreno.dll", "adreno740_ogl.dll"):
+              full_asm = subprocess.check_output(["llvm-objdump", "-d", os.path.join(d, dll)], text=True, errors="ignore")
+              bad_el0 = [l for l in full_asm.splitlines() if re.search(r"CTR_EL0|ctr_el0|\bdc\s+(civac|cvac|ivac)", l)]
+              assert not bad_el0, f"FATAL: {dll} contains illegal Windows EL0 instructions:\n" + "\n".join(bad_el0[:20])
+              print(f"  [OK] {dll} EL0 gate passed (0 CTR_EL0 / dc civac / dc cvac instructions)")
+
+          # Hard gate: util_queue_finish_execute MUST NOT call util_barrier_destroy on worker threads
+          uq_asm = subprocess.check_output(
+              ["llvm-objdump", "-d", "--disassemble-symbols=util_queue_finish_execute,#util_queue_finish_execute",
+               os.path.join(d, "vulkan_freedreno.dll")],
+              text=True, errors="ignore",
+          )
+          assert "util_barrier_wait" in uq_asm, f"FATAL: util_queue_finish_execute missing util_barrier_wait!\n{uq_asm}"
+          assert "util_barrier_destroy" not in uq_asm, f"FATAL: util_queue_finish_execute STILL calls util_barrier_destroy!\n{uq_asm}"
+          print("  [OK] vulkan_freedreno.dll util_queue_finish_execute barrier-destroy race gate passed")
+
+          LIMITS = {
+              "vulkan_freedreno.dll": (16384, ()),
+              "adreno740_ogl.dll": (16384, ("_mesa_glsl_parse", "yyparse", "glcpp_parser_parse")),
+          }
+          failed = False
+          for dll, (hard_max, bison_allow) in LIMITS.items():
+              path = os.path.join(d, dll)
+              proc = subprocess.Popen(["llvm-objdump", "-d", path], stdout=subprocess.PIPE, text=True)
+              cur, prev, worst, bad = "?", "", (0, ""), []
+              for line in proc.stdout:
+                  m = re.match(r"^[0-9a-f]+ <([^>]+)>:", line)
+                  if m: cur, prev = m.group(1), ""; continue
+                  if "__chkstk" in line:
+                      m2 = re.search(r"mov\s+x15,\s*#0x([0-9a-f]+)", prev)
+                      if m2:
+                          sz = int(m2.group(1), 16) * 16
+                          if sz > worst[0]: worst = (sz, cur)
+                          cap = 65536 if any(tok in cur for tok in bison_allow) else hard_max
+                          if sz > cap: bad.append((sz, cur, cap))
+                  prev = line
+              proc.wait()
+              print(f"STACK GATE {dll} (Mesa 27.0 ARM64X): max_frame={worst[0]} B ({worst[1]}), violations={len(bad)}")
+              for sz, fn, cap in sorted(bad, reverse=True):
+                  print(f"  FAIL: {dll}:{fn} frame={sz} B > {cap} B")
+                  failed = True
+          if failed:
+              sys.exit(1)
+          VERIFY_ARM64X
+
+      - name: Upload Mesa 27.0 Turnip Vulkan 1.4 + Zink OpenGL 4.6 ARM64X artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: winadreno740-mesa-arm64x
+          path: |
+            out/mesa-arm64x/*.dll
+            out/mesa-arm64x/*.json
+
+  build-mesa-x86-wow64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Install Meson, Ninja & llvm-mingw (i686 WOW64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-pip ninja-build python3-mako python3-yaml python3-packaging \
+            bison flex pkg-config glslang-tools curl xz-utils unzip git
+          pip3 install --break-system-packages 'meson>=1.5.0'
+          curl -fsSL "$LLVM_MINGW_URL" | tar -xJ -C /tmp
+          echo "/tmp/$LLVM_MINGW_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Clone Mesa 27.0 (3b45ed48) & apply Adreno 740 WOW64 overlay
+        run: |
+          git clone --depth 1 https://github.com/microsoft/DirectX-Headers.git /tmp/DirectX-Headers
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.WDK.ARM64/10.0.26100.2454 -o /tmp/wdk.zip
+          unzip -q -o /tmp/wdk.zip 'c/Include/*' -d /tmp/wdk
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.26100.2454 -o /tmp/sdk.zip
+          unzip -q -o /tmp/sdk.zip 'c/Include/*' -d /tmp/wdk
+          mkdir -p /tmp/wdk_shims/netinet /tmp/wdk_shims/arpa /tmp/wdk_shims/sys
+          printf '#pragma once\n' > /tmp/wdk_shims/dxmini.h
+          printf '#pragma once\n#define Z_FINISH 4\ntypedef void *gzFile;\nstatic inline gzFile gzopen(const char *p, const char *m) { (void)p;(void)m; return (gzFile)0; }\nstatic inline int gzwrite(gzFile f, const void *b, unsigned l) { (void)f;(void)b;(void)l; return 0; }\nstatic inline int gzflush(gzFile f, int fl) { (void)f;(void)fl; return 0; }\nstatic inline const char *gzerror(gzFile f, int *e) { (void)f; if (e) *e = 0; return ""; }\nstatic inline int gzclose(gzFile f) { (void)f; return 0; }\n' > /tmp/wdk_shims/zlib.h
+          printf '#pragma once\n#include <winsock2.h>\n#include <ws2tcpip.h>\n' > /tmp/wdk_shims/netinet/in.h
+          printf '#pragma once\n#include <winsock2.h>\n#include <ws2tcpip.h>\n' > /tmp/wdk_shims/arpa/inet.h
+          printf '#pragma once\n#include <winsock2.h>\n#include <ws2tcpip.h>\n' > /tmp/wdk_shims/sys/socket.h
+
+          rm -rf /tmp/mesa27 && mkdir -p /tmp/mesa27
+          git init /tmp/mesa27
+          git -C /tmp/mesa27 remote add origin https://gitlab.freedesktop.org/mesa/mesa.git
+          git -C /tmp/mesa27 fetch --depth 1 origin "$MESA27_COMMIT"
+          git -C /tmp/mesa27 checkout FETCH_HEAD
+          cp -a "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/overlay/src/freedreno/drm/wddm" /tmp/mesa27/src/freedreno/drm/
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_turnip_27.py" /tmp/mesa27
+          python3 - << 'PATCH_M27_X86'
+          import glob
+          from pathlib import Path
+          wdk_inc = sorted(glob.glob("/tmp/wdk/c/Include/*"))[0]
+          p = Path("/tmp/mesa27/meson.build")
+          t = p.read_text()
+          extra = (
+              "  pre_args += [\n"
+              "    '-I/tmp/DirectX-Headers/include',\n"
+              f"    '-idirafter{wdk_inc}/shared',\n"
+              f"    '-idirafter{wdk_inc}/um',\n"
+              f"    '-idirafter{wdk_inc}/km',\n"
+              "    '-idirafter/tmp/wdk_shims',\n"
+              "    '-Wno-error=int-conversion',\n"
+              "    '-Wno-error=incompatible-pointer-types',\n"
+              "  ]\n"
+          )
+          anchor = "    '-DFD_WDDM',\n  ]\nendif\n"
+          assert anchor in t, "mesa27 meson.build FD_WDDM anchor missing"
+          p.write_text(t.replace(anchor, "    '-DFD_WDDM',\n  ]\n" + extra + "endif\n", 1))
+          PATCH_M27_X86
+
+      - name: Cross-compile 32-bit x86 WOW64 Mesa 27.0 Turnip Vulkan 1.4 & Zink OpenGL 4.6 WGL
+        run: |
+          cat > /tmp/x86-mingw.ini << 'EOF'
+          [binaries]
+          c = 'i686-w64-mingw32-clang'
+          cpp = 'i686-w64-mingw32-clang++'
+          ar = 'i686-w64-mingw32-ar'
+          strip = 'i686-w64-mingw32-strip'
+          windres = 'i686-w64-mingw32-windres'
+          pkg-config = 'pkg-config'
+          [built-in options]
+          c_link_args = ['-Wl,--allow-multiple-definition', '-Wl,--kill-at']
+          cpp_link_args = ['-Wl,--allow-multiple-definition', '-Wl,--kill-at']
+          [host_machine]
+          system = 'windows'
+          cpu_family = 'x86'
+          cpu = 'i686'
+          endian = 'little'
+          EOF
+
+          cd /tmp/mesa27
+          # 1) Turnip Vulkan 1.4 ICD (x86 WOW64)
+          meson setup build-turnip27-x86 --cross-file /tmp/x86-mingw.ini \
+            -Dbuildtype=release -Dplatforms=windows \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno -Dfreedreno-kmds=msm \
+            -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
+            -Dglx=disabled -Dllvm=disabled -Dspirv-tools=disabled \
+            -Dmicrosoft-clc=disabled -Dvideo-codecs= -Dzstd=disabled \
+            -Dzlib=disabled -Dexpat=disabled -Dxmlconfig=disabled \
+            -Dbuild-tests=false -Dshader-cache=enabled
+          ninja -C build-turnip27-x86 -j"$(nproc)" \
+            src/freedreno/vulkan/vulkan_freedreno.dll \
+            src/freedreno/vulkan/freedreno_icd.i686.json
+
+          # 2) Mesa 27.0 Zink OpenGL 4.6 WGL ICD (x86 WOW64, zero external libglapi_x86.dll!)
+          meson setup build-zink27-x86 --cross-file /tmp/x86-mingw.ini \
+            -Dbuildtype=release -Dplatforms=windows \
+            -Dgallium-drivers=zink \
+            -Dvulkan-drivers= \
+            -Dgallium-wgl-dll-name=adreno740_ogl_x86 \
+            -Dopengl=true -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
+            -Dglx=disabled -Dllvm=disabled -Dspirv-tools=disabled \
+            -Dmicrosoft-clc=disabled -Dvideo-codecs= -Dzstd=disabled \
+            -Dzlib=disabled -Dexpat=disabled -Dxmlconfig=disabled \
+            -Dbuild-tests=false -Dshader-cache=enabled
+          ninja -C build-zink27-x86 -j"$(nproc)" \
+            src/gallium/targets/wgl/adreno740_ogl_x86.dll
+
+          mkdir -p "$GITHUB_WORKSPACE/out/mesa-x86-wow64"
+          cp -v /tmp/mesa27/build-turnip27-x86/src/freedreno/vulkan/vulkan_freedreno.dll "$GITHUB_WORKSPACE/out/mesa-x86-wow64/vulkan_freedreno_x86.dll"
+          cp -v /tmp/mesa27/build-zink27-x86/src/gallium/targets/wgl/adreno740_ogl_x86.dll "$GITHUB_WORKSPACE/out/mesa-x86-wow64/adreno740_ogl_x86.dll"
+          python3 - /tmp/mesa27/build-turnip27-x86/src/freedreno/vulkan/freedreno_icd.i686.json "$GITHUB_WORKSPACE/out/mesa-x86-wow64/freedreno_icd.x86.json" << 'FIX_JSON'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          d["ICD"]["library_path"] = "C:\\Windows\\SysWOW64\\vulkan_freedreno_x86.dll"
+          assert d["ICD"]["api_version"].startswith("1.4."), f"Expected Vulkan 1.4 ICD, got {d['ICD']}"
+          json.dump(d, open(sys.argv[2], "w"), indent=4)
+          print(open(sys.argv[2]).read())
+          FIX_JSON
+          ls -lh "$GITHUB_WORKSPACE/out/mesa-x86-wow64/"
+
+          python3 - "$GITHUB_WORKSPACE/out/mesa-x86-wow64" << 'VERIFY_X86'
+          import os, re, subprocess, sys
+          d = sys.argv[1]
+          checks = [
+              ("vulkan_freedreno_x86.dll", 4 * 1024 * 1024,
+               [b"Turnip Adreno", b"wddm://adreno740", b"\\Adreno740\\shader_cache"],
+               ("vk_icdGetInstanceProcAddr", "vk_icdNegotiateLoaderICDInterfaceVersion")),
+              ("adreno740_ogl_x86.dll", 4 * 1024 * 1024,
+               [b"vulkan_freedreno_x86.dll", b"\\Adreno740\\shader_cache", b"zink"],
+               ("DrvValidateVersion", "DrvCreateContext", "DrvSwapBuffers")),
+          ]
+          for fname, min_sz, must_have, must_exports in checks:
+              p = os.path.join(d, fname)
+              data = open(p, "rb").read()
+              print(f"VERIFY {fname} (Mesa 27.0 x86 WOW64): size={len(data)} B ({len(data)/(1024*1024):.2f} MB)")
+              assert len(data) >= min_sz, f"{fname} too small ({len(data)} < {min_sz})"
+              for s in must_have:
+                  assert s in data, f"{fname} missing {s!r}"
+              hdr = subprocess.check_output(["llvm-readobj", "--file-headers", p], text=True, errors="ignore")
+              assert "IMAGE_FILE_MACHINE_I386" in hdr, f"{fname} is not PE32 i386!\n{hdr}"
+              exp = subprocess.check_output(["llvm-readobj", "--coff-exports", p], text=True, errors="ignore")
+              for ex in must_exports:
+                  assert re.search(rf"Name:\s*{re.escape(ex)}\b", exp), f"{fname} missing undecorated export {ex}\n{exp}"
+                  assert f"{ex}@" not in exp, f"{fname} has decorated export {ex}@!\n{exp}"
+              print(f"  [OK] {fname} PE32 i386 & undecorated exports verified")
+
+          ogl_imp = subprocess.check_output(["llvm-readobj", "--coff-imports", os.path.join(d, "adreno740_ogl_x86.dll")], text=True, errors="ignore")
+          ogl_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", ogl_imp, re.I)))
+          print("Imported DLLs (x86 WOW64 Mesa 27.0 Zink OpenGL):", ogl_dlls)
+          for forbidden in ("vulkan-1.dll", "libglapi.dll", "libwinpthread-1.dll"):
+              assert forbidden not in ogl_dlls, f"FORBIDDEN IMPORT {forbidden} in adreno740_ogl_x86.dll!"
+
+          syms = subprocess.check_output(["llvm-objdump", "-t", os.path.join(d, "vulkan_freedreno_x86.dll")], text=True, errors="ignore")
+          for sym in ("tu_CreateInstance", "tu_CreateDevice", "ir3_compile_shader_nir"):
+              assert sym in syms, f"vulkan_freedreno_x86.dll missing {sym}"
+          enum_sym = next((tok for line in syms.splitlines() for tok in line.split() if "tu_enumerate_devices" in tok), "__Z20tu_enumerate_devicesP11vk_instance")
+          enum_asm = subprocess.check_output(
+              ["llvm-objdump", "-d", f"--disassemble-symbols={enum_sym}",
+               os.path.join(d, "vulkan_freedreno_x86.dll")],
+              text=True, errors="ignore",
+          )
+          assert "drmGetVersion" in enum_asm and "tu_knl_drm_msm_load" in enum_asm, f"FATAL: x86 {enum_sym} DCE'd!\n{enum_asm}"
+          print(f"  [OK] vulkan_freedreno_x86.dll {enum_sym} live-calls drmGetVersion + tu_knl_drm_msm_load")
+          print("ALL 32-BIT X86 WOW64 MESA 27.0 UMDS VERIFIED!")
+          VERIFY_X86
+
+      - name: Upload 32-bit x86 WOW64 Mesa 27.0 UMD artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: winadreno740-mesa-x86-wow64
+          path: |
+            out/mesa-x86-wow64/*.dll
+            out/mesa-x86-wow64/*.json
+
+  build-d3d12-umd-arm64x:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Install Meson, Ninja, glslang & llvm-mingw (LLVM 23 ARM64X)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-pip ninja-build glslang-tools pkg-config curl xz-utils unzip git
+          pip3 install --break-system-packages 'meson>=1.5.0'
+          curl -fsSL "$LLVM_MINGW_URL" | tar -xJ -C /tmp
+          echo "/tmp/$LLVM_MINGW_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch WDK/SDK headers & cross-compile static vkd3d-proton (ARM64X)
+        run: |
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.WDK.ARM64/10.0.26100.2454 -o /tmp/wdk.zip
+          unzip -q -o /tmp/wdk.zip 'c/Include/*' -d /tmp/wdk
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.26100.2454 -o /tmp/sdk.zip
+          unzip -q -o /tmp/sdk.zip 'c/Include/*' -d /tmp/wdk
+
+          git clone --depth 1 --branch wingpu https://github.com/Droid-VM/vkd3d-proton.git /tmp/vkd3d-proton
+          git -C /tmp/vkd3d-proton submodule update --init --depth 1 khronos/SPIRV-Headers khronos/Vulkan-Headers
+          rm -rf /tmp/vkd3d-proton/subprojects/dxil-spirv
+          git init /tmp/vkd3d-proton/subprojects/dxil-spirv
+          git -C /tmp/vkd3d-proton/subprojects/dxil-spirv remote add origin https://github.com/HansKristian-Work/dxil-spirv.git
+          git -C /tmp/vkd3d-proton/subprojects/dxil-spirv fetch --depth 1 origin c5e5522a121c5908a1c4fd472d68fa70c8fde9f4
+          git -C /tmp/vkd3d-proton/subprojects/dxil-spirv checkout FETCH_HEAD
+          git -C /tmp/vkd3d-proton/subprojects/dxil-spirv submodule update --init --recursive --depth 1
+          cp -v "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12/a740_d12_vkd3d.h" /tmp/vkd3d-proton/libs/vkd3d/
+          cp -v "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12/a740_d12_vkd3d.c" /tmp/vkd3d-proton/libs/vkd3d/
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12/apply_vkd3d_wddm.py" /tmp/vkd3d-proton
+
+          cat > /tmp/arm64x-clang << 'EOF'
+          #!/bin/sh
+          for a in "$@"; do
+            case "$a" in
+              -E|-M|-MM|-dM|--version|-v|-print-*) exec aarch64-w64-mingw32-clang "$@" ;;
+            esac
+          done
+          exec aarch64-w64-mingw32-clang -marm64x "$@"
+          EOF
+          cat > /tmp/arm64x-clang++ << 'EOF'
+          #!/bin/sh
+          is_compile=0
+          is_ep=0
+          out_obj=""
+          prev=""
+          for a in "$@"; do
+            case "$a" in
+              -E|-M|-MM|-dM|--version|-v|-print-*) exec aarch64-w64-mingw32-clang++ "$@" ;;
+              -c) is_compile=1 ;;
+              *entrypoints*.cc|*entrypoints*.cpp) is_ep=1 ;;
+            esac
+            if [ "$prev" = "-o" ]; then out_obj="$a"; fi
+            prev="$a"
+          done
+          if [ "$is_compile" = "1" ] && [ "$is_ep" = "1" ] && [ -n "$out_obj" ]; then
+            tmp_ec_obj="/tmp/arm64ec_ep_$$.obj"
+            alt_hdr="/tmp/arm64ec_ep_alt_$$.h"
+            arm64ec-w64-mingw32-clang++ "$@" -o "$tmp_ec_obj" || exit $?
+            python3 - "$tmp_ec_obj" "$alt_hdr" << 'PYEOF'
+          import re, subprocess, sys
+          obj, hdr = sys.argv[1], sys.argv[2]
+          out = subprocess.check_output(["llvm-nm", "-u", "--format=just-symbols", obj], text=True, errors="ignore")
+          syms = sorted({s.strip().lstrip("#") for s in out.splitlines() if re.match(r"^#?_Z\d+tu_", s.strip())})
+          assert len(syms) > 100, f"Expected >100 tu_ C++ entrypoint symbols in {obj}, got {len(syms)}"
+          with open(hdr, "w", encoding="utf-8") as f:
+              f.write("#if defined(_M_ARM64EC) || defined(__arm64ec__)\n")
+              for i in range(0, len(syms), 32):
+                  chunk = " ".join(f"/alternatename:{s}=vk_entrypoint_stub /alternatename:#{s}=#vk_entrypoint_stub" for s in syms[i:i+32])
+                  f.write(f'__asm__(".section .drectve,\\"yn\\"\\n.ascii \\" {chunk} \\"\\n");\n')
+              f.write("#endif\n")
+          print(f"[arm64ec-ep] generated {len(syms)} /alternatename entries for {obj}", file=sys.stderr)
+          PYEOF
+            aarch64-w64-mingw32-clang++ -marm64x -include "$alt_hdr" "$@"
+            rc=$?
+            rm -f "$tmp_ec_obj" "$alt_hdr"
+            exit $rc
+          fi
+          exec aarch64-w64-mingw32-clang++ -marm64x "$@"
+          EOF
+          chmod +x /tmp/arm64x-clang /tmp/arm64x-clang++
+
+          which aarch64-w64-mingw32-widl widl || true
+          cat > /tmp/vkd3d-arm64x.ini << 'EOF'
+          [binaries]
+          c = '/tmp/arm64x-clang'
+          cpp = '/tmp/arm64x-clang++'
+          ar = 'llvm-ar'
+          strip = 'llvm-strip'
+          windres = 'aarch64-w64-mingw32-windres'
+          widl = 'aarch64-w64-mingw32-widl'
+          widl-mingw-tools-fallback = 'aarch64-w64-mingw32-widl'
+          [properties]
+          needs_exe_wrapper = true
+          [host_machine]
+          system = 'windows'
+          cpu_family = 'aarch64'
+          cpu = 'aarch64'
+          endian = 'little'
+          EOF
+
+          cd /tmp/vkd3d-proton
+          meson setup build-arm64x --cross-file /tmp/vkd3d-arm64x.ini \
+            -Dbuildtype=release \
+            -Denable_tests=false \
+            -Denable_extras=false \
+            -Denable_trace=false \
+            -Denable_umd=true
+          ninja -C build-arm64x -j"$(nproc)"
+
+      - name: Compile & link adreno740_d3d12umd.dll (ARM64X Global vkd3d-proton WDDM UMD)
+        run: |
+          WDK_INC=$(ls -d /tmp/wdk/c/Include/* | head -n 1)
+          mkdir -p "$GITHUB_WORKSPACE/out/d3d12-arm64x" /tmp/d12_obj
+          aarch64-w64-mingw32-clang++ -marm64x -O2 -std=c++14 -fno-exceptions -fno-rtti \
+            -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+            -I"$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12" \
+            -I"$GITHUB_WORKSPACE/kmd" \
+            -I"$GITHUB_WORKSPACE/drivers/adreno740/kmd/src" \
+            -idirafter"$WDK_INC/um" \
+            -idirafter"$WDK_INC/shared" \
+            -idirafter"$WDK_INC/km" \
+            -c "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12/adreno740_d3d12umd.cpp" \
+            -o /tmp/d12_obj/adreno740_d3d12umd.o
+
+          VKD3D_LIBS=$(find /tmp/vkd3d-proton/build-arm64x -name '*.a' | sort)
+          echo "Linking ARM64X vkd3d-proton static libs:" $VKD3D_LIBS
+          aarch64-w64-mingw32-clang++ -marm64x -shared -O2 -fno-exceptions -fno-rtti \
+            -Wl,--start-group \
+            /tmp/d12_obj/adreno740_d3d12umd.o \
+            $VKD3D_LIBS \
+            -Wl,--end-group \
+            "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12/adreno740_d3d12umd.def" \
+            -static-libstdc++ -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic \
+            -lkernel32 -luser32 -lgdi32 -lversion -lpathcch -ladvapi32 -lpsapi -lntdll \
+            -o "$GITHUB_WORKSPACE/out/d3d12-arm64x/adreno740_d3d12umd.dll"
+
+          ls -lh "$GITHUB_WORKSPACE/out/d3d12-arm64x/adreno740_d3d12umd.dll"
+
+          python3 - "$GITHUB_WORKSPACE/out/d3d12-arm64x/adreno740_d3d12umd.dll" << 'VERIFY_D3D12'
+          import re, subprocess, sys
+          path = sys.argv[1]
+          data = open(path, "rb").read()
+          print(f"VERIFY adreno740_d3d12umd.dll (ARM64X vkd3d-proton): size={len(data)} B ({len(data)/(1024*1024):.2f} MB)")
+          assert len(data) >= 8 * 1024 * 1024, f"adreno740_d3d12umd.dll unexpectedly small ({len(data)} B)!"
+          for s in (b"vulkan_freedreno.dll", b"vkd3d_cache", b"VKD3D_SHADER_CACHE_PATH", b"__WDDM_REG__", b"vkCmdDrawIndexed", b"VK_KHR_push_descriptor"):
+              assert s in data, f"adreno740_d3d12umd.dll missing {s!r}"
+          lc = subprocess.check_output(["llvm-readobj", "--coff-load-config", path], text=True, errors="ignore")
+          assert "CHPEMetadataPointer" in lc or "DynamicValueRelocTable" in lc, f"adreno740_d3d12umd.dll missing ARM64X hybrid metadata!\n{lc}"
+          exp = subprocess.check_output(["llvm-readobj", "--coff-exports", path], text=True, errors="ignore")
+          assert "OpenAdapter12" in exp, "adreno740_d3d12umd.dll missing OpenAdapter12 export!"
+          imp = subprocess.check_output(["llvm-readobj", "--coff-imports", path], text=True, errors="ignore")
+          imported_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", imp, re.I)))
+          print("Imported DLLs (ARM64X):", imported_dlls)
+          for forbidden in ("d3d12.dll", "d3d12core.dll", "dxgi.dll", "vulkan-1.dll", "libwinpthread-1.dll", "libc++.dll", "libstdc++-6.dll"):
+              assert forbidden not in imported_dlls, f"FORBIDDEN IMPORT {forbidden} found in adreno740_d3d12umd.dll!"
+          print("ARM64X hybrid load-config, OpenAdapter12 export & zero-circular-import hygiene verified!")
+
+          proc = subprocess.Popen(["llvm-objdump", "-d", path], stdout=subprocess.PIPE, text=True)
+          cur, prev, worst_bridge, worst_all, bad = "?", "", (0, ""), (0, ""), []
+          for line in proc.stdout:
+              m = re.match(r"^[0-9a-f]+ <([^>]+)>:", line)
+              if m: cur, prev = m.group(1), ""; continue
+              if "__chkstk" in line:
+                  m2 = re.search(r"mov\s+x15,\s*#0x([0-9a-f]+)", prev)
+                  if m2:
+                      sz = int(m2.group(1), 16) * 16
+                      if sz > worst_all[0]: worst_all = (sz, cur)
+                      is_bridge = (cur.startswith("A740") or cur.startswith("D12") or cur == "OpenAdapter12")
+                      if is_bridge and sz > worst_bridge[0]: worst_bridge = (sz, cur)
+                      cap = 16384 if is_bridge else 65536
+                      if sz > cap: bad.append((sz, cur, cap))
+              prev = line
+          proc.wait()
+          print(f"STACK GATE adreno740_d3d12umd.dll (ARM64X): bridge_max={worst_bridge[0]} B ({worst_bridge[1]}), overall_max={worst_all[0]} B ({worst_all[1]}), violations={len(bad)}")
+          for sz, fn, cap in sorted(bad, reverse=True):
+              print(f"  FAIL: adreno740_d3d12umd.dll:{fn} frame={sz} B > {cap} B")
+          if bad:
+              sys.exit(1)
+          VERIFY_D3D12
+
+      - name: Upload Adreno 740 D3D12 UMD ARM64X artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: adreno740-d3d12-arm64x
+          path: |
+            out/d3d12-arm64x/adreno740_d3d12umd.dll
+
+  build-d3d12-umd-x86-wow64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
+      - name: Install Meson, Ninja, glslang & llvm-mingw (i686 WOW64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-pip ninja-build glslang-tools pkg-config curl xz-utils unzip git
+          pip3 install --break-system-packages 'meson>=1.5.0'
+          curl -fsSL "$LLVM_MINGW_URL" | tar -xJ -C /tmp
+          echo "/tmp/$LLVM_MINGW_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch WDK/SDK headers & cross-compile static vkd3d-proton (32-bit x86 WOW64)
+        run: |
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.WDK.ARM64/10.0.26100.2454 -o /tmp/wdk.zip
+          unzip -q -o /tmp/wdk.zip 'c/Include/*' -d /tmp/wdk
+          curl -fsSL https://www.nuget.org/api/v2/package/Microsoft.Windows.SDK.CPP/10.0.26100.2454 -o /tmp/sdk.zip
+          unzip -q -o /tmp/sdk.zip 'c/Include/*' -d /tmp/wdk
+
+          git clone --depth 1 --branch wingpu https://github.com/Droid-VM/vkd3d-proton.git /tmp/vkd3d-proton
+          git -C /tmp/vkd3d-proton submodule update --init --depth 1 khronos/SPIRV-Headers khronos/Vulkan-Headers
+          rm -rf /tmp/vkd3d-proton/subprojects/dxil-spirv
+          git init /tmp/vkd3d-proton/subprojects/dxil-spirv
+          git -C /tmp/vkd3d-proton/subprojects/dxil-spirv remote add origin https://github.com/HansKristian-Work/dxil-spirv.git
+          git -C /tmp/vkd3d-proton/subprojects/dxil-spirv fetch --depth 1 origin c5e5522a121c5908a1c4fd472d68fa70c8fde9f4
+          git -C /tmp/vkd3d-proton/subprojects/dxil-spirv checkout FETCH_HEAD
+          git -C /tmp/vkd3d-proton/subprojects/dxil-spirv submodule update --init --recursive --depth 1
+          cp -v "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12/a740_d12_vkd3d.h" /tmp/vkd3d-proton/libs/vkd3d/
+          cp -v "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12/a740_d12_vkd3d.c" /tmp/vkd3d-proton/libs/vkd3d/
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12/apply_vkd3d_wddm.py" /tmp/vkd3d-proton
+
+          cat > /tmp/vkd3d-x86.ini << 'EOF'
+          [binaries]
+          c = 'i686-w64-mingw32-clang'
+          cpp = 'i686-w64-mingw32-clang++'
+          ar = 'i686-w64-mingw32-ar'
+          strip = 'i686-w64-mingw32-strip'
+          windres = 'i686-w64-mingw32-windres'
+          widl = 'i686-w64-mingw32-widl'
+          widl-mingw-tools-fallback = 'i686-w64-mingw32-widl'
+          [properties]
+          needs_exe_wrapper = true
+          [host_machine]
+          system = 'windows'
+          cpu_family = 'x86'
+          cpu = 'i686'
+          endian = 'little'
+          EOF
+
+          cd /tmp/vkd3d-proton
+          meson setup build-x86 --cross-file /tmp/vkd3d-x86.ini \
+            -Dbuildtype=release \
+            -Denable_tests=false \
+            -Denable_extras=false \
+            -Denable_trace=false \
+            -Denable_umd=true
+          ninja -C build-x86 -j"$(nproc)"
+
+      - name: Compile & link adreno740_d3d12umd_x86.dll (32-bit x86 WOW64 Global vkd3d-proton)
+        run: |
+          WDK_INC=$(ls -d /tmp/wdk/c/Include/* | head -n 1)
+          mkdir -p "$GITHUB_WORKSPACE/out/d3d12-x86-wow64" /tmp/d12_obj_x86
+          i686-w64-mingw32-clang++ -O2 -std=c++14 -fno-exceptions -fno-rtti \
+            -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+            -I"$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12" \
+            -I"$GITHUB_WORKSPACE/kmd" \
+            -I"$GITHUB_WORKSPACE/drivers/adreno740/kmd/src" \
+            -idirafter"$WDK_INC/um" \
+            -idirafter"$WDK_INC/shared" \
+            -idirafter"$WDK_INC/km" \
+            -c "$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12/adreno740_d3d12umd.cpp" \
+            -o /tmp/d12_obj_x86/adreno740_d3d12umd.o
+
+          printf 'LIBRARY adreno740_d3d12umd_x86\nEXPORTS\n    OpenAdapter12\n' > /tmp/adreno740_d3d12umd_x86.def
+          VKD3D_LIBS=$(find /tmp/vkd3d-proton/build-x86 -name '*.a' | sort)
+          echo "Linking x86 WOW64 vkd3d-proton static libs:" $VKD3D_LIBS
+          i686-w64-mingw32-clang++ -shared -O2 -fno-exceptions -fno-rtti \
+            -Wl,--kill-at -Wl,--enable-stdcall-fixup \
+            -Wl,--start-group \
+            /tmp/d12_obj_x86/adreno740_d3d12umd.o \
+            $VKD3D_LIBS \
+            -Wl,--end-group \
+            /tmp/adreno740_d3d12umd_x86.def \
+            -static-libstdc++ -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic \
+            -lkernel32 -luser32 -lgdi32 -lversion -lpathcch -ladvapi32 -lpsapi -lntdll \
+            -o "$GITHUB_WORKSPACE/out/d3d12-x86-wow64/adreno740_d3d12umd_x86.dll"
+
+          ls -lh "$GITHUB_WORKSPACE/out/d3d12-x86-wow64/adreno740_d3d12umd_x86.dll"
+
+          python3 - "$GITHUB_WORKSPACE/out/d3d12-x86-wow64/adreno740_d3d12umd_x86.dll" << 'VERIFY_D3D12_X86'
+          import re, subprocess, sys
+          path = sys.argv[1]
+          data = open(path, "rb").read()
+          print(f"VERIFY adreno740_d3d12umd_x86.dll (x86 WOW64 vkd3d-proton): size={len(data)} B ({len(data)/(1024*1024):.2f} MB)")
+          assert len(data) >= 4 * 1024 * 1024, f"adreno740_d3d12umd_x86.dll unexpectedly small ({len(data)} B)!"
+          for s in (b"vulkan_freedreno_x86.dll", b"vkd3d_cache", b"VKD3D_SHADER_CACHE_PATH", b"__WDDM_REG__", b"vkCmdDrawIndexed", b"VK_KHR_push_descriptor"):
+              assert s in data, f"adreno740_d3d12umd_x86.dll missing {s!r}"
+          hdr = subprocess.check_output(["llvm-readobj", "--file-headers", path], text=True, errors="ignore")
+          assert "IMAGE_FILE_MACHINE_I386" in hdr, f"adreno740_d3d12umd_x86.dll is not PE32 i386!\n{hdr}"
+          exp = subprocess.check_output(["llvm-readobj", "--coff-exports", path], text=True, errors="ignore")
+          assert re.search(r"Name:\s*OpenAdapter12\b", exp), f"Missing undecorated OpenAdapter12 export!\n{exp}"
+          assert "OpenAdapter12@" not in exp, f"Decorated OpenAdapter12@ export found!\n{exp}"
+          imp = subprocess.check_output(["llvm-readobj", "--coff-imports", path], text=True, errors="ignore")
+          imported_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", imp, re.I)))
+          print("Imported DLLs (x86 WOW64):", imported_dlls)
+          for forbidden in ("d3d12.dll", "d3d12core.dll", "dxgi.dll", "vulkan-1.dll", "libwinpthread-1.dll", "libc++.dll", "libstdc++-6.dll"):
+              assert forbidden not in imported_dlls, f"FORBIDDEN IMPORT {forbidden} found in adreno740_d3d12umd_x86.dll!"
+          print("PE32 i386, undecorated OpenAdapter12 export & zero-circular-import hygiene verified!")
+          VERIFY_D3D12_X86
+
+      - name: Upload Adreno 740 D3D12 UMD 32-bit x86 WOW64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: adreno740-d3d12-x86-wow64
+          path: |
+            out/d3d12-x86-wow64/adreno740_d3d12umd_x86.dll

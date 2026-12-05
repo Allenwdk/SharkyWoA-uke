@@ -1,0 +1,12 @@
+[submodule "drivers/adreno740/kmd"]
+	path = drivers/adreno740/kmd
+	url = ../Adreno740-KMD.git
+[submodule "drivers/adreno740/umd/mesa_overlay"]
+	path = drivers/adreno740/umd/mesa_overlay
+	url = ../Adreno740-UMD-Mesa.git
+[submodule "drivers/adreno740/umd/d3d11"]
+	path = drivers/adreno740/umd/d3d11
+	url = ../Adreno740-D3D11-DXVK.git
+[submodule "drivers/adreno740/umd/d3d12"]
+	path = drivers/adreno740/umd/d3d12
+	url = ../Adreno740-D3D12-VKD3D.git
