@@ -14,11 +14,14 @@ git clone --recurse-submodules https://github.com/SharkyWoA/SharkyWoA-sheng.git
 
 ## One-Click Installer (Dual-Boot or Single-Boot)
 
-- **macOS / Linux**:
+> [!WARNING]
+> **Windows Host Installer (`installer\install.bat`) Untested:** `installer\install.bat` has **not** been tested on a real Windows host because the author does not own a Windows PC. Please prefer `./installer/install.sh` on macOS or Linux (fully verified). / 由于作者没有 Windows 设备，`installer\install.bat` 尚未经过实机测试，建议优先在 macOS / Linux 下使用 `./installer/install.sh`。
+
+- **macOS / Linux (Verified)**:
   ```bash
   ./installer/install.sh
   ```
-- **Windows (Run as Administrator)**:
+- **Windows (Run as Administrator, ⚠️ Untested)**:
   ```bat
   installer\install.bat
   ```
