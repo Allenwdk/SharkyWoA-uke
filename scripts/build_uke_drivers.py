@@ -131,6 +131,7 @@ def build_pen_extras(source: Path, sdk: Path, wdk: Path, version: str) -> None:
             str(cl), "/nologo", "/TP", "/std:c++20", "/EHsc", "/O2", "/MT", "/bigobj",
             "/I" + str(sdk / f"Include/{version}/cppwinrt"),
             "/I" + str(pen / "autopair/portable"),
+            "/I" + str(pen / "src"),
             *(str(pen / path) for path in sources), f"/Fe:{name}.exe",
             "/link", "windowsapp.lib", "cfgmgr32.lib", "setupapi.lib", "hid.lib",
             "user32.lib", "advapi32.lib", "ole32.lib", "shell32.lib",

@@ -49,13 +49,30 @@ def build(args: argparse.Namespace) -> None:
                 "/c", str(ufs / "src" / f"{unit}.c"), "/Fo" + str(obj),
             ], cwd=work, check=True)
             objects.append(str(obj))
+        # This Clang build only uses relative addressing. Keep one absolute
+        # address so the Windows kernel loader has a base relocation entry.
+        relocation_source = work / "relocation.c"
+        relocation_source.write_text(
+            "extern void DriverEntry(void);\n"
+            "void (*const UkeUfsRelocationAnchor)(void) = DriverEntry;\n",
+            encoding="ascii",
+        )
+        relocation_object = work / "relocation.obj"
+        subprocess.run([
+            "clang-cl", "--target=aarch64-pc-windows-msvc", "/nologo", "/c",
+            str(relocation_source), "/Fo" + str(relocation_object),
+        ], check=True)
         unsigned = work / "uke_ufs.sys"
         subprocess.run([
-            "lld-link", "/machine:arm64", "/driver", "/subsystem:native", "/entry:DriverEntry",
+            "lld-link", "/machine:arm64", "/driver:wdm", "/subsystem:native,10.0",
+            "/entry:DriverEntry", "/include:UkeUfsRelocationAnchor", "/fixed:no", "/dynamicbase",
             "/nodefaultlib", "/incremental:no", "/integritycheck", "/out:" + str(unsigned),
-            *objects, str(wdk / "Lib/10.0.26100.0/km/ARM64/storport.lib"),
+            *objects, str(relocation_object), str(wdk / "Lib/10.0.26100.0/km/ARM64/storport.lib"),
         ], check=True)
         verify_arm64(unsigned)
+        relocations = subprocess.check_output(["llvm-readobj", "--coff-basereloc", str(unsigned)], text=True)
+        if "Type: DIR64" not in relocations:
+            raise ValueError("The ARM64 UFS image has no usable base relocation")
         report = subprocess.check_output(["llvm-readobj", "--coff-imports", str(unsigned)], text=True)
         imports = [line.split(":", 1)[1].strip().casefold()
                    for line in report.splitlines() if line.strip().startswith("Name:")]

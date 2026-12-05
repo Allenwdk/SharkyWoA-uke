@@ -170,8 +170,11 @@ def inject_winpe(wimlib: str, output: Path, bundle: Path | None, test_bcd: Path 
         config = staging / "winpeshl.ini"
         config.write_bytes(b'[LaunchApps]\r\n%SYSTEMDRIVE%\\Windows\\System32\\cmd.exe, "/c X:\\WinUke\\WinUkeProbe.cmd"\r\n')
         if bundle is not None:
-            ufs = bundle / "drivers" / "uke_ufs"
-            shutil.copytree(ufs, probe / "drivers")
+            shutil.copytree(bundle / "drivers", probe / "drivers")
+            ufs = probe / "drivers/uke_ufs/uke_ufs.sys"
+            with ufs.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            (probe / "UkeUfsBuild.txt").write_bytes(f"UFS driver SHA-256: {digest}\r\n".encode("ascii"))
             certificate = bundle / "UkeTestRoot.cer"
             (probe / "UkeTestRoot.reg").write_bytes(cert_registry(certificate).encode("utf-16"))
         commands = f'add "{probe}" "/WinUke"\nadd "{config}" "/Windows/System32/winpeshl.ini"\n'
