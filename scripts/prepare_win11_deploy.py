@@ -17,7 +17,7 @@ BUNDLE = DIST / "deploy_bundle"
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--iso", type=Path, default=Path.home() / "Downloads/Windows11_Client_arm64_en-us_26300_9457.iso")
-    ap.add_argument("--pull-ci", action="store_true", help="Download latest WinUEFI-sheng & WinAdreno740 artifacts from GitHub Actions")
+    ap.add_argument("--pull-ci", action="store_true", help="Download latest SharkyWoA/UEFI-sheng & SharkyWoA/SharkyWoA-sheng artifacts from GitHub Actions")
     args = ap.parse_args()
 
     if not args.iso.is_file():
@@ -25,7 +25,7 @@ def main() -> int:
 
     BUNDLE.mkdir(parents=True, exist_ok=True)
     if args.pull_ci:
-        for repo, sub in [("rponeawa/WinUEFI-sheng", "uefi"), ("rponeawa/WinAdreno740", "drivers/WinAdreno740")]:
+        for repo, sub in [("SharkyWoA/UEFI-sheng", "uefi"), ("SharkyWoA/SharkyWoA-sheng", "drivers/WinAdreno740")]:
             out = DIST / sub
             out.mkdir(parents=True, exist_ok=True)
             run_id = subprocess.check_output(
