@@ -1,35 +1,19 @@
-# SharkyWoA-sheng - Modular Component Manifest for Xiaomi Pad 6S Pro (sheng, SM8550)
 [board]
-name = "sheng"
-model = "Xiaomi Pad 6S Pro 12.4"
-soc = "SM8550"
-gpu = "Adreno 740 (GEN7_2_1)"
-panel_width = 3048
-panel_height = 2032
-panel_hz = 120
-panel_hz_max = 144
+name = "uke"
+model = "Xiaomi Pad 7"
+soc = "SM7675"
+gpu = "Adreno 732"
+panel_width = 3200
+panel_height = 2136
+logical_sector_size = 4096
 
 [windows]
 version = "26H2"
-build = "26300.9457"
-edition_index = 3
-edition_name = "Windows 11 Pro"
+build = 26300
+edition = "Professional"
 arch = "ARM64"
 
-[components]
-SM8550Kit            = { repo = "SharkyWoA/SM8550Kit",            branch = "main", role = "soc-kit" }
-UEFI-sheng           = { repo = "SharkyWoA/UEFI-sheng",           branch = "main", role = "uefi-acpi" }
-Adreno740-KMD        = { repo = "SharkyWoA/Adreno740-KMD",        branch = "main", role = "gpu-display-wddm-kmd",   submodule = "drivers/adreno740/kmd" }
-Adreno740-UMD-Mesa   = { repo = "SharkyWoA/Adreno740-UMD-Mesa",   branch = "main", role = "gpu-vulkan-opengl-umd",  submodule = "drivers/adreno740/umd/mesa_overlay" }
-Adreno740-D3D11-DXVK = { repo = "SharkyWoA/Adreno740-D3D11-DXVK", branch = "main", role = "gpu-d3d11-dxvk-bridge",  submodule = "drivers/adreno740/umd/d3d11" }
-Adreno740-D3D12-VKD3D= { repo = "SharkyWoA/Adreno740-D3D12-VKD3D",branch = "main", role = "gpu-d3d12-vkd3d-bridge", submodule = "drivers/adreno740/umd/d3d12" }
-SM8550Perf           = { repo = "SharkyWoA/SM8550Perf",           branch = "main", role = "cpu-dvfs-thermal" }
-NovatekTouch         = { repo = "SharkyWoA/NovatekTouch",         branch = "main", role = "touch-pen" }
-NanosicKeyboard      = { repo = "SharkyWoA/NanosicKeyboard",      branch = "main", role = "keyboard-touchpad" }
-QcomWcn7850          = { repo = "SharkyWoA/QcomWcn7850",          branch = "main", role = "wifi-bt" }
-QcomAudio            = { repo = "SharkyWoA/QcomAudio",            branch = "main", role = "audio-adsp-battmgr" }
-QcomPower            = { repo = "SharkyWoA/QcomPower",            branch = "main", role = "power-battery-keys" }
-QcomSensors          = { repo = "SharkyWoA/QcomSensors",          branch = "main", role = "sensors-als-hall" }
-QcomCamera           = { repo = "SharkyWoA/QcomCamera",           branch = "main", role = "camera" }
-QcomIris             = { repo = "SharkyWoA/QcomIris",             branch = "main", role = "video-codec-iris" }
-QcomUsb              = { repo = "SharkyWoA/QcomUsb",              branch = "main", role = "usb-dp" }
+[components.uke-drivers]
+repo = "https://github.com/MuxYang/uke-woa-repository.git"
+revision = "3a1285c9fe6af24c8684ca907d48bd8173bab0f1"
+role = "Uke Windows driver source"

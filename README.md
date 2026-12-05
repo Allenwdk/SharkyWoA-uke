@@ -1,76 +1,35 @@
-# SharkyWoA-sheng — Windows 11 26H2 ARM64 for Xiaomi Pad 6S Pro 12.4 (`sheng`, SM8550)
+# SharkyWoA-uke
 
-Modular open-source UEFI (**Sharky Boot Menu**), ACPI, signed ARM64 kernel drivers, native GPU/Video UMDs, and a **one-click Dual-Boot / Single-Boot Windows 11 26H2 ARM64 installer** (`.sh` for macOS/Linux & `.bat` for Windows) for the Xiaomi Pad 6S Pro 12.4 (`sheng`, Qualcomm SM8550 / Adreno 740).
+小米平板 7（`uke`、SM7675）上的 Windows 11 26H2 ARM64 移植。沿用 SharkyWoA 的 WIM 分卷、WinPE 和 FAT32 staging 打包流程。驱动源码使用 [MuxYang/uke-woa-repository](https://github.com/MuxYang/uke-woa-repository)，版本固定在 [components.toml](components.toml)。
 
-> **Only prerequisite:** bring your own **Windows 11 26H2 ARM64 ISO**.
+## 构建驱动包
 
-## Cloning with Submodules
+驱动构建使用 Windows x64、MSVC 和 WDK。启动关键驱动保留上游的构建和校验流程。蓝牙 INF 需要本机原厂固件目录里的 `msbtfw12.mbn`、`msbtfw12.tlv` 及 `msnv12.bin`。
 
-The Adreno 740 graphics stack is split into 4 modular repositories under [`SharkyWoA`](https://github.com/SharkyWoA) and linked into this main repository via git submodules under `drivers/adreno740/`:
-
-```bash
-git clone --recurse-submodules https://github.com/SharkyWoA/SharkyWoA-sheng.git
+```powershell
+python scripts/build_uke_drivers.py --inventory
+python scripts/build_uke_drivers.py --fetch-wdk dist/wdk --bt-firmware C:/path/to/bt-firmware --out dist/uke-drivers
 ```
 
-## One-Click Installer (Dual-Boot or Single-Boot)
+需要测试签名时，给构建命令加 `--thumbprint <测试证书指纹> --certificate <DER 格式 CER>`。证书应在 Windows 当前用户的签名证书存储中。签名步骤会在本地重新生成并签署驱动目录的 CAT。
 
-> [!WARNING]
-> **Windows Host Installer (`installer\install.bat`) Untested:** `installer\install.bat` has **not** been tested on a real Windows host because the author does not own a Windows PC. Please prefer `./installer/install.sh` on macOS or Linux (fully verified). / 由于作者没有 Windows 设备，`installer\install.bat` 尚未经过实机测试，建议优先在 macOS / Linux 下使用 `./installer/install.sh`。
+清单涵盖上游全部 25 份 INF，包括 Pen Pro HID 修复包。手写笔工具随驱动包输出。上游的 `uke-gpu` 是研究源码，`uke-touch-thp` 是离线工具，两者由 `--inventory` 记录。完整的 A732 WDDM 驱动另行接入。
 
-- **macOS / Linux (Verified)**:
-  ```bash
-  ./installer/install.sh
-  ```
-- **Windows (Run as Administrator, ⚠️ Untested)**:
-  ```bat
-  installer\install.bat
-  ```
+Linux 可通过 [build_uke_ufs_probe.py](scripts/build_uke_ufs_probe.py) 使用 LLVM 和官方 Windows SDK/WDK 构建单独的 UFS 诊断包。该脚本校验 ARM64 架构和 `storport.sys` 导入，使用本地证书签名，并调用 SharkyWoA 的 CAT 生成器。此诊断包通过 `--pe-only --bundle` 接入 WinPE。
 
-The interactive installer prompts for:
-1. **Install Mode**:
-   - **Dual-Boot**: preserves Android / HyperOS (`super`, shrunk `userdata`, stock `boot_a`/`boot_b`), native Fastboot `partition:0` GPT generation, custom Windows partition size (GB), and **Sharky Boot Menu** dual-boot selection.
-   - **Single-Boot**: installs full-disk Windows 11 on `userdata` + `rescue` ESP.
-2. **Windows Account**: username and password (password may be left empty for automatic login).
-3. **Windows 11 26H2 ARM64 ISO**: extracts, splits `install.wim` into FAT32-safe `.swm` chunks, generates `unattend.xml`, injects WinPE automation + `WinShengGptFix` + `WinShengRebootFastboot` + signed drivers/firmware, and completes Windows installation unattended.
+## 打包 26H2
 
-## Multi-Repository Architecture (`components.toml`)
+Linux、macOS 或 Windows 主机需要 Python 3.11+、7-Zip 和 wimlib。生成 staging 镜像还需要 dosfstools 和 mtools。打包器会核对 ARM64、26300 和 WIM 版本信息，默认选择 Pro，支持显式指定镜像索引。
 
-### Adreno 740 GPU & Display Stack (Linked via Git Submodules)
+```bash
+./installer/install.sh --iso /path/to/windows-11-26h2-arm64.iso --out dist/winuke-media
+./installer/install.sh --iso /path/to/windows-11-26h2-arm64.iso --pe-only --out dist/winuke-pe
+```
 
-| Component | Repository | Submodule Path | Role |
-|---|---|---|---|
-| GPU KMD | [`SharkyWoA/Adreno740-KMD`](https://github.com/SharkyWoA/Adreno740-KMD) | `drivers/adreno740/kmd` | WDDM 2.7 KMD (`Adreno740.sys` v2.13.4-v278): 3048×2032@120/144Hz zero-copy DPU9 scanout, per-device TTBR0 GpuMmu, GMU devfreq DCVS, 4-ring HW preemption, mainline `a7xx_submit`, FIFO syncobj & contiguous timeline semaphores |
-| Vulkan & OpenGL UMD | [`SharkyWoA/Adreno740-UMD-Mesa`](https://github.com/SharkyWoA/Adreno740-UMD-Mesa) | `drivers/adreno740/umd/mesa_overlay` | Mesa 27.0 Turnip Vulkan 1.4 ICD (`vulkan_freedreno.dll`) + Zink OpenGL 4.6 WGL ICD (`adreno740_ogl.dll`) + `freedreno/drm/wddm` kernel transport |
-| D3D11 Bridge UMD | [`SharkyWoA/Adreno740-D3D11-DXVK`](https://github.com/SharkyWoA/Adreno740-D3D11-DXVK) | `drivers/adreno740/umd/d3d11` | Pure-DXVK WDDM D3D11 UMD (`adreno740_d3d11umd.dll` ARM64X + `_x86.dll` WOW64) + Iris D3D11VA hardware video bridge (built on **DXVK** `doitsujin/dxvk` & `anonymix007/dxvk` `umd` branch, adapted from `Droid-VM/virtio-d3d11` and Turing Software LLC `triton`) |
-| D3D12 Bridge UMD | [`SharkyWoA/Adreno740-D3D12-VKD3D`](https://github.com/SharkyWoA/Adreno740-D3D12-VKD3D) | `drivers/adreno740/umd/d3d12` | Clean-room WDDM D3D12 <-> `vkd3d-proton` / Turnip UMD bridge (`adreno740_d3d12umd.dll` ARM64X + `_x86.dll` WOW64) |
+可用 `--media` 指定已解包的 ISO。要加入完整驱动包，提供 `--bundle` 和 `--test-bcd`。用 Windows 主机上的 [prepare_winpe_bcd.ps1](installer/prepare_winpe_bcd.ps1) 从同一介质的 `efi/microsoft/boot/bcd` 生成配置副本。试签驱动按微软的开发测试签名流程加载。固件目录可以通过 `--firmware` 随介质打包，目录结构以系统的 `Windows/` 为基准。
 
-### Platform, Firmware & Peripheral Drivers
+`--stage-img` 可另外生成 4096 字节扇区的 FAT32 staging 镜像。两种打包入口都只创建本机文件。WinPE 默认启动存储诊断，在只读 UFS 驱动下列出磁盘和卷。板级 UEFI、ACPI 以及 Windows 分区部署仍需接入和实机验收。
 
-| Component | Repository | Role |
-|---|---|---|
-| Core Kit | [`SharkyWoA/SM8550Kit`](https://github.com/SharkyWoA/SM8550Kit) | Shared SM8550 MMIO, TLMM/GIC-600 self-heal, GENI SPI/I2C, SMMU, Clang+lld-link+osslsigncode toolchain |
-| UEFI & ACPI | [`SharkyWoA/UEFI-sheng`](https://github.com/SharkyWoA/UEFI-sheng) | Mu-Silicium UEFI, Sharky Boot Menu, UFS 4.0, PCIe0 ECAM, `SSDT_Sheng` ACPI tables |
-| CPU & Thermal | [`SharkyWoA/SM8550Perf`](https://github.com/SharkyWoA/SM8550Perf) | 25 ms `schedutil` EPSS DVFS (L3/Silver/Gold/Prime), 14-zone `step_wise` TSENS v2, Modern Standby floor parking |
-| Video Codec | [`SharkyWoA/QcomIris`](https://github.com/SharkyWoA/QcomIris) | SM8550 Iris VPU Gen2 H.264/HEVC/VP9/AV1 HW decode & 10-bit P010 HEVC Main10 encode + D3D11VA/MFT |
-| Wi-Fi 7 & BT | [`SharkyWoA/QcomWcn7850`](https://github.com/SharkyWoA/QcomWcn7850) | Qualcomm WCN7850 PCIe0 Wi-Fi 7 (MHI/GICv2m) + UART14 Bluetooth 5.3 |
-| Audio & ADSP | [`SharkyWoA/QcomAudio`](https://github.com/SharkyWoA/QcomAudio) | ADSP PIL, AudioReach, WCD9380, 6× CS35L43 speaker amps, PM8550B UCSI/battmgr & Xiaomi MiPPS |
-| Power & Keys | [`SharkyWoA/QcomPower`](https://github.com/SharkyWoA/QcomPower) | Battery class miniport (IPC v2 health/SOH/FG1+FG2 mWh) + GPIO hardware keys |
-| Touch & Pen | [`SharkyWoA/NovatekTouch`](https://github.com/SharkyWoA/NovatekTouch) | Novatek NT36532E GENI SPI touchscreen + Xiaomi Pen stylus + GSIV 240 self-heal |
-| Keyboard | [`SharkyWoA/NanosicKeyboard`](https://github.com/SharkyWoA/NanosicKeyboard) | Nanosic WN8030 POGO keyboard, touchpad, backlight + QTEE DevAuth + GSIV 240 self-heal |
-| Sensors | [`SharkyWoA/QcomSensors`](https://github.com/SharkyWoA/QcomSensors) | SSC FastRPC QSH ALS ambient light sensor, IMU, Hall lid sensor + GSIV 240 self-heal |
-| Camera | [`SharkyWoA/QcomCamera`](https://github.com/SharkyWoA/QcomCamera) | Titan 780 MIPI CSI-2 AVStream dual-camera (Rear S5KJN1 50 MP + Front OV32D40 32 MP) |
-| USB-C & DP | [`SharkyWoA/QcomUsb`](https://github.com/SharkyWoA/QcomUsb) | SM8550 DWC3 USB3 + Parade PS5169 DP Alt-Mode repeated-start I2C mux |
+## 许可
 
-## Local Toolchains
-
-- **UEFI**: `docker exec winuefi-builder bash /winuefi/scripts/build_local.sh` (~11s)
-- **Adreno 740 KMD**: `bash drivers/adreno740/scripts/build_kmd_local.sh` (~4s, Clang + `lld-link` + WDK 10.0.26100 + `osslsigncode`)
-- **Modular SM8550 Drivers**: `python3 scripts/build_all_drivers.py` (~5s)
-
-## License
-
-This project is free software: you can redistribute it and/or modify it under the terms of the **GNU Affero General Public License** as published by the Free Software Foundation, either **version 3** of the License, or (at your option) any later version (`AGPL-3.0-or-later`).
-
-This program is distributed in the hope that it will be useful, but **WITHOUT ANY WARRANTY**; without even the implied warranty of **MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE**. See the [LICENSE](LICENSE) file for the full GNU Affero General Public License v3.0 text.
-
-Upstream third-party projects used by individual components (such as DXVK under zlib, `triton` under MIT, Mesa 3D under MIT, and `vkd3d-proton` under LGPL-2.1) retain their respective upstream licenses.
+本仓沿用 SharkyWoA 的 [AGPL-3.0-or-later](LICENSE)。驱动依赖按其上游许可保留版权与源文件。
