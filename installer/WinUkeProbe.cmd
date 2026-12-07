@@ -14,28 +14,42 @@ if exist "%UFSINF%" (
     drvload "%UFSINF%"
     if errorlevel 1 echo Uke UFS driver did not load. Check signing and ACPI enumeration.
 )
-if exist X:\WinUke\drivers\uke_gpio\uke_gpio.inf (
-    rem Stage all packages first, then bind the devices described by the firmware.
-    echo Installing Uke platform drivers in WinPE...
-    pnputil /add-driver X:\WinUke\drivers\*.inf /subdirs /install > X:\WinUkeDriverInstall.log 2>&1
-    if errorlevel 1 echo Driver installation needs attention. See X:\WinUkeDriverInstall.log.
+call :list_storage
+if exist "%UFSINF%" (
+    echo === UKE0001 device and driver state ===
+    pnputil /enum-devices /deviceid "ACPI\UKE0001" /services
+    reg query HKLM\SYSTEM\CurrentControlSet\Services\uke_ufs /s > X:\WinUkeUfs.log 2>&1
+    if exist X:\WinUke\UkeUfsBuild.txt type X:\WinUke\UkeUfsBuild.txt
 )
+if exist X:\WinUke\drivers\uke_gpio\uke_gpio.inf call :probe_input
+echo.
+echo WinUke storage and input diagnostics complete.
+:shell
+cmd /k
+exit /b
+
+:list_storage
+echo === Detected disks and volumes ===
 (
     echo list disk
     echo list volume
 ) > X:\WinUkeProbe.txt
 diskpart /s X:\WinUkeProbe.txt
 echo.
-if exist "%UFSINF%" (
-    echo === UKE0001 device and driver state ===
-    pnputil /enum-devices /deviceid "ACPI\UKE0001" /services
-    echo === UFS initialization telemetry ===
-    reg query HKLM\SYSTEM\CurrentControlSet /s /f UkeUfsTelemetry /e
-    if exist X:\WinUke\UkeUfsBuild.txt type X:\WinUke\UkeUfsBuild.txt
-    echo === UFS miniport registration ===
-    reg query HKLM\SYSTEM\CurrentControlSet\Services\uke_ufs /v ImagePath
-)
-echo.
-echo WinUke diagnostics. Setup can be run separately after provisioning the target volumes.
-:shell
-cmd /k
+exit /b
+
+:probe_input
+for %%P in (uke_gpio uke_qup_spi uke_qup_i2c uke_touch_hid uke_kbd) do call :load_input_driver %%P
+echo === Touchscreen ^(ACPI\UKET0001^) ===
+pnputil /enum-devices /deviceid "ACPI\UKET0001" /services
+echo === Pogo keyboard ^(ACPI\UKEK0001^) ===
+pnputil /enum-devices /deviceid "ACPI\UKEK0001" /services
+echo Input driver log: X:\WinUkeDriverInstall.log
+exit /b
+
+:load_input_driver
+echo Loading input driver %~1...
+>> X:\WinUkeDriverInstall.log echo === %~1 ===
+drvload "X:\WinUke\drivers\%~1\%~1.inf" >> X:\WinUkeDriverInstall.log 2>&1
+echo %~1 returned %ERRORLEVEL%.
+exit /b

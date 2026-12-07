@@ -15,5 +15,10 @@ arch = "ARM64"
 
 [components.uke-drivers]
 repo = "https://github.com/MuxYang/uke-woa-repository.git"
-revision = "3a1285c9fe6af24c8684ca907d48bd8173bab0f1"
+revision = "27287edf5e9aeaa4519bba0d0e841c7db371eba4"
 role = "Uke Windows driver source"
+
+[components.uke-uefi]
+repo = "https://github.com/MuxYang/Mu-Silicium-uke.git"
+revision = "9d18f3827a4b0d48da734f08f5129699e94d2847"
+role = "Uke UEFI and ACPI source"

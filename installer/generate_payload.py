@@ -169,6 +169,7 @@ def inject_winpe(wimlib: str, output: Path, bundle: Path | None, test_bcd: Path 
         (probe / "WinUkeProbe.cmd").write_bytes(content.replace("\n", "\r\n").encode("ascii"))
         config = staging / "winpeshl.ini"
         config.write_bytes(b'[LaunchApps]\r\n%SYSTEMDRIVE%\\Windows\\System32\\cmd.exe, "/c X:\\WinUke\\WinUkeProbe.cmd"\r\n')
+        commands = ""
         if bundle is not None:
             shutil.copytree(bundle / "drivers", probe / "drivers")
             ufs = probe / "drivers/uke_ufs/uke_ufs.sys"
@@ -177,7 +178,10 @@ def inject_winpe(wimlib: str, output: Path, bundle: Path | None, test_bcd: Path 
             (probe / "UkeUfsBuild.txt").write_bytes(f"UFS driver SHA-256: {digest}\r\n".encode("ascii"))
             certificate = bundle / "UkeTestRoot.cer"
             (probe / "UkeTestRoot.reg").write_bytes(cert_registry(certificate).encode("utf-16"))
-        commands = f'add "{probe}" "/WinUke"\nadd "{config}" "/Windows/System32/winpeshl.ini"\n'
+            # wimlib merges directories on add. Replace our managed driver tree
+            # so a reused boot.wim cannot retain an older or differently laid out package.
+            commands = 'delete --force --recursive "/WinUke/drivers"\n'
+        commands += f'add "{probe}" "/WinUke"\nadd "{config}" "/Windows/System32/winpeshl.ini"\n'
         subprocess.run([wimlib, "update", str(wim), index], input=commands, text=True, check=True)
         subprocess.run([wimlib, "verify", str(wim)], check=True)
     if test_bcd is not None:
