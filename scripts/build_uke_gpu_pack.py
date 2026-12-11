@@ -19,6 +19,7 @@ KMD_SOURCES = (
     "a740_sched.c",
     "ddi.c",
     "disp.c",
+    "disp_mpo.c",
     "dp.c",
     "eng.c",
     "hw.c",
