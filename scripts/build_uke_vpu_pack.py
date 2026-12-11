@@ -193,7 +193,7 @@ def main() -> None:
     p.add_argument("--sdk-arm64", type=Path, default=host / "sdk/microsoft.windows.sdk.cpp.arm64/c")
     p.add_argument("--sheng-zip", type=Path, default=ROOT / "dist/adreno-upstream/SharkyWoA-sheng-installer-v1.1.10.zip")
     p.add_argument("--fw", type=Path, default=Path("/home/allenwdk/UniXNU/UniXNU-uke/.cache/firmware/uke-video-4.0.4/vpu30_2v.mbn"))
-    p.add_argument("--mft-dir", type=Path, default=None)
+    p.add_argument("--mft-dir", type=Path, default=WS_ROOT / "QcomIris/out/iris-mft")
     p.add_argument("--cert", type=Path, default=host / "uke-gpu-signing/uke-gpu-test.pem")
     p.add_argument("--key", type=Path, default=host / "uke-gpu-signing/uke-gpu-test.key")
     p.add_argument("--clang", default="/usr/bin/clang")
