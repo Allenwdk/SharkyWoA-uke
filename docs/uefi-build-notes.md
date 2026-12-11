@@ -2,6 +2,8 @@
 
 本文档记录本地构建、打包与刷写 Xiaomi Pad 7（`uke` / SM7675）`Mu-Silicium-uke` UEFI 镜像的关键步骤和避坑点，供后续会话直接复用。
 
+> 2026-12-10 部署目录整理后，本文的 `upstream-9d18f38-stock-logs` 路径是旧版构建位置。原脚本、配置和日志见 [部署归档](../../archive/diagnostics/deployment-20261210/README.md)。S4 发布版使用 [当前 S4 构建脚本](../dist/deployment/uefi-s4-winresume-fix/build-uefi-s4-winresume-fix.sh)。
+
 ---
 
 ## 1. 本地目录定位
