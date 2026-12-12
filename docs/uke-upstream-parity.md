@@ -47,41 +47,84 @@
 
 ## 四、实机和源码的对应关系
 
-实机 DriverStore 取数按 INF 去重，包含 27 个 BSP 包及显示、视频两个包。下表版本顺序为上游、本地、实机。省略的版本前缀均为 1.0.0。哈希匹配指在工作区找到了同一文件，不能单凭这一点认定某提交可重现整个包。
+按 Windows 当前绑定的 INF 去重，核对 27 个 BSP 包、Adreno 和 Iris。实机 28 个运行中的内核驱动服务所指向的磁盘文件，SHA-256 全部与对应 DriverStore 文件相同。传感器使用 UMDF，另有显示和视频用户态组件。共取回 29 份 INF、28 个 SYS 和 11 个 DLL。核查结束时再次读取绑定关系和哈希，结果未变。未读取运行中内存镜像。
 
-| 驱动 | 上游 | 本地 | 实机 | 核对结果 |
+**39 个 SYS/DLL 的代码和数据均可用第一节的本地基线重建。** 逐项见[实机与源码清单](uke-deployed-sources.json)。每项记录仓库、所属 INF 和实机哈希，仓库对应完整提交号。重建可以证明这些提交包含实机实现，不能唯一反推当时构建使用的提交。表中省略的版本前缀为 1.0.0。
+
+| 驱动 | 上游 | 本地 | 实机 | INF 对比 |
 |---|---|---|---|---|
-| adreno732 | 2.18.4.3 | 2.18.4.7 | 2.18.4.7 | INF、SYS、DLL 相同 |
-| qcomiris | 2.6.1.0 | 2.6.1.1 | 2.6.1.2 | SYS、DLL 相同，INF 待查 |
-| uke_adsp | 24 | 23 | 23 | INF、SYS 相同 |
-| uke_audio | 71 | 68 | 68 | INF、SYS 相同 |
-| uke_backlight | 5 | 5 | 6 | 待查 |
-| uke_battery | 26 | 26 | 27 | 待查 |
-| uke_bt | 22 | 24 | 24 | INF、SYS 相同 |
-| uke_camera | 2.0.0.15 | 2.0.0.15 | 2.0.0.16 | 待查 |
-| uke_gpio | 4 | 7 | 7 | INF、SYS 相同 |
-| uke_hall | 3 | 2 | 3 | 待查 |
-| uke_ir | 5 | 4 | 5 | 待查 |
-| uke_kbd | 32 | 29 | 29 | INF、SYS 相同 |
-| uke_pen | 15 | 15 | 18 | 待查 |
-| uke_pen_hidfix | 9 | 8 | 9 | 待查 |
-| uke_pmic_rtc | 1 | 1 | 2 | 待查 |
-| uke_ppm_pep | 6 | 6 | 7 | 待查 |
-| uke_qtee | 5 | 6 | 6 | INF、SYS 相同 |
-| uke_qup_i2c | 14 | 18 | 18 | INF、SYS 相同 |
-| uke_qup_spi | 11 | 10 | 16 | SYS 的 `.text` 相同，整包待查 |
-| uke_qup_uart | 1 | 0 | 2 | SYS 的 `.text` 相同，整包待查 |
-| uke_sensors | 28 | 27 | 27 | INF、DLL 相同 |
-| uke_soc_arb | 2 | 2 | 8 | SYS 的 `.text` 相同，整包待查 |
-| uke_spmi | 2 | 2 | 3 | 待查 |
-| uke_spmi_buttons | 2 | 2 | 3 | 待查 |
-| uke_touch_hid | 22 | 22 | 23 | 待查 |
-| uke_tsens | 1 | 1 | 2 | 待查 |
-| uke_ufs | 11 | 11 | 12 | SYS 的 `.text` 相同，整包待查 |
-| uke_usb_phy | 14 | 14 | 14 | INF 相同，SYS 待查 |
-| uke_wpss | 2.0.37.0 | 2.0.37.9 | 2.0.37.9 | INF、SYS 相同 |
+| adreno732 | 2.18.4.3 | 2.18.4.7 | 2.18.4.7 | 相同 |
+| qcomiris | 2.6.1.0 | 2.6.1.1 | 2.6.1.2 | 仅 DriverVer |
+| uke_adsp | 24 | 23 | 23 | 相同 |
+| uke_audio | 71 | 68 | 68 | 相同 |
+| uke_backlight | 5 | 5 | 6 | 仅 DriverVer |
+| uke_battery | 26 | 26 | 27 | 仅 DriverVer |
+| uke_bt | 22 | 24 | 24 | 相同 |
+| uke_camera | 2.0.0.15 | 2.0.0.15 | 2.0.0.16 | 仅 DriverVer |
+| uke_gpio | 4 | 7 | 7 | 相同 |
+| uke_hall | 3 | 2 | 3 | 仅 DriverVer |
+| uke_ir | 5 | 4 | 5 | 仅 DriverVer |
+| uke_kbd | 32 | 29 | 29 | 相同 |
+| uke_pen | 15 | 15 | 18 | 仅 DriverVer |
+| uke_pen_hidfix | 9 | 8 | 9 | 仅 DriverVer |
+| uke_pmic_rtc | 1 | 1 | 2 | 仅 DriverVer |
+| uke_ppm_pep | 6 | 6 | 7 | 仅 DriverVer |
+| uke_qtee | 5 | 6 | 6 | 相同 |
+| uke_qup_i2c | 14 | 18 | 18 | 相同 |
+| uke_qup_spi | 11 | 10 | 16 | 仅 DriverVer |
+| uke_qup_uart | 1 | 0 | 2 | 仅 DriverVer |
+| uke_sensors | 28 | 27 | 27 | 相同 |
+| uke_soc_arb | 2 | 2 | 8 | 仅 DriverVer |
+| uke_spmi | 2 | 2 | 3 | 仅 DriverVer |
+| uke_spmi_buttons | 2 | 2 | 3 | 仅 DriverVer |
+| uke_touch_hid | 22 | 22 | 23 | 仅 DriverVer |
+| uke_tsens | 1 | 1 | 2 | 仅 DriverVer |
+| uke_ufs | 11 | 11 | 12 | 仅 DriverVer |
+| uke_usb_phy | 14 | 14 | 14 | 相同 |
+| uke_wpss | 2.0.37.0 | 2.0.37.9 | 2.0.37.9 | 相同 |
 
-17 个 BSP 包和 Iris 的实机版本高于本地源码。先核对发布记录、构建参数和 INF，再用固定工具链重建，对比 PE 代码、只读数据、入口、导入表和 INF 行为。区分签名、时间戳、调试路径、版本重打包和真实实现差异。仅有版本差别时记录依据，发现有效源码缺口时补入对应批次并复测。禁止通过抬版本号宣称一致。合并包按实际发布日期和三方已有版本选择可升级版本。仅提交通用默认值，不复制设备注册表和个人 UFS 写窗口。
+11 份 INF 逐字节相同。其余 17 个 BSP 包和 Iris 仅 DriverVer 一行的日期、版本或空格不同，移除该行后逐字节相同。两处 UFS ReadOnlyMode 默认值均为 1。不要按实机版本号回退本地源码。PR 合并后根据三方已有版本及实际发布日期选取可升级版本，保留通用默认值。
+
+### 驱动之外的实机差异
+
+- **手写笔助手独立安装。** 实机 UkePenProRadio.exe 用 BSP `9455b0c` 重建后所有 PE 节一致。后续 `8d2d461` 调整双击和捏合设置，`082595a` 加入熄屏暂停。保留本地 `f79495c` 的实现，B2 必须重新测试双击、捏合、熄屏、亮屏重连和触觉反馈。不能用笔驱动 1.0.0.18 的验收代替助手验收。
+- **UkePenAutoPair.exe** 用 `f79495c` 和原构建路径重建，发现一张 200 字节十进制字符表与一个 16 字节 GUID 排列顺序互换。代码中仅 RVA `27cc`、`283c`、`29a8`、`15834`、`20bd8` 五处 ARM64 ADD 指令的立即数随之改变，仍引用相同常量。其余差异为调试记录。没有发现逻辑缺口，未达到字节一致。两款助手的独立记录见清单 pen_helpers。
+- **UEFI** 从 `7915ce34` 运行 build_uke_wave2.sh 完成 RELEASE 构建。实机注册表 HARDWARE/ACPI 中的 DSDT 与 Silicium-ACPI 子模块 `9de69651` 的 Palawan/DSDT_minimal.aml 一致。五张 SSDT 与本次编译的 UkePeripherals、UkeUsb、UkeUfs、UkeCpuCppc_amu、UkeSsdtEmpty 一一匹配，见清单 acpi_sha256。未读取启动分区，表哈希无法证明整份固件或 winresume 补丁的版本。
+- **发布入口仍指向旧版本。** 除第一节列出的两个组件外，集成仓库四个 gitlink 仍为 KMD `0c98869`、Mesa `1975077`、D3D11 `a04776f` 和 D3D12 `fc1e3de`。生成 PR 时从本次核验的各源仓库取净改动。等上游有可公开检出的提交后再更新集成引用。
+
+### 复核方法
+
+[校验脚本](../scripts/verify_uke_provenance.py) 只依赖 Python 标准库。在集成仓库运行。sources 检查七个源码仓库的 HEAD、已跟踪文件的工作区状态及 UEFI 的 ACPI 子模块引用。其余两项各需要一个按文件名平铺的目录，分别放实机原件和本地重建文件。重建目录使用源码 INF，文件名按实机命名。下列路径是本次本地证据目录，未纳入版本控制。
+
+```bash
+proof=dist/deployment/uke-provenance-20261212
+python3 scripts/verify_uke_provenance.py sources ..
+python3 scripts/verify_uke_provenance.py deployed "$proof/live"
+python3 scripts/verify_uke_provenance.py rebuilt "$proof/rebuilt"
+```
+
+deployed 核对 68 个原文件的 SHA-256。两种文件检查均核对 39 个 PE，保留代码、数据、重定位、导入表、入口和 COFF 符号。只排除签名证书及对应目录、校验和、COFF 和调试目录时间戳，另对音频及 soc-arb 排除受 PDB 路径影响的 CodeView 和 Repro 记录内容。未跳过整个只读段。助手和 ACPI 单独核对，不计入这 68 个文件。此清单固定为合并前基线，合并后须审阅实际差异，不能直接用候选产物覆盖清单。
+
+### 影响复现的构建条件
+
+- BSP 使用 MSVC 14.51.36231、WDK/SDK 10.0.26100.0、KMDF 1.33，按各驱动构建脚本及发布时的链接顺序重建。嵌入源路径的组件保留原路径。音频用本地提供的参数文件。蓝牙缺本地固件，跳过 Inf2Cat。ADSP 可选固件用例未覆盖。本次核对未重新签名或安装。
+- 下表对象名省略 `uke_` 和扩展名。F 为 BufferOverflowFastFailK，W 为 WdfDriverEntry、WdfLdr，C 为 libcntpr，N 为 ntoskrnl、hal。除 soc-arb 外，下表按发布时无 /DEBUG 配置链接。
+
+| 组件 | 对象顺序 | 库顺序及选项 |
+|---|---|---|
+| camera | camera_model、camera_hw、camera_isp、camera_avstream | F、ks、ksguid、ntstrsafe、C、N，启用 NTSTRSAFE_LIB、/std:c11、/Zc:preprocessor- |
+| battery | batt_glink、battery_hw、battery | F、W、C、N、battc、wmilib、wdmsec，/SUBSYSTEM:NATIVE |
+| pen | pen、pen_proto、pen_hand | W、C、F、N、vhfkm |
+| pen_hidfix、pmic_rtc | pen_hidfix、pen_hidfix_proto 或 pmic_rtc、pmic_rtc_hw | W、C、F、N |
+| hall、ir、touch_hid | hall_proto、hall 或 ir_proto、ir 或 touch_proto、touch_hid | F、W、C、N，分别追加 vhfkm、wdmsec、两者 |
+| spmi、spmi_buttons | spmi_bus 或 spmi_buttons 在前，随后 spmi_hw | W、C、N、F，buttons 追加 vhfkm、wmilib |
+| tsens、ppm_pep | tsens_hw、tsens 或 ppm_pep、epss_hw | tsens 用 F、W、C、N，ppm_pep 用 F、C、N |
+| soc-arb | soc_arb_hw、soc_arb | common 聚合库、F、C、W、N，/DEBUG、/Brepro |
+| qup_spi、qup_uart | 各自的 hw 在前，主文件在后 | F、C、W、SpbCxStubs 或 sercxstubs、N |
+| ufs | ufs_codec、ufs_hwinit、ufs_storport | storport，入口 DriverEntry |
+
+- Adreno 和 Iris 内核部分用集成仓库的 ARM64 打包流程构建至签名前。Iris 的两个 MFT 使用其 CI 配置。图形用户态核对 ARM64X、x86 两套产物，使用 LLVM-MinGW 20261117。Mesa 固定 `3b45ed48e81f5237e66199add1d4aaa25150e270`，应用本地 overlay 与 apply_turnip_27.py，分开构建 Turnip 和 Zink。
+- D3D11 用留存的 DXVK 源码及本地仓库重新编译。gen_dxvk_version.py 会把绝对路径计入缓存标识，按原构建路径生成 version.h。D3D12 核对本地实现与缓存树的源文件后重编适配层，沿用装机时的 vkd3d-proton 静态库。ARM64X 按 zh_CN.UTF-8 排序链接。第三方静态库没有从零重建。
 
 ## 五、每批验收及最终核账
 

@@ -1,0 +1,535 @@
+{
+  "revisions": {
+    "uke-woa-repository": "f79495cdcd30975b94a831c61e398eed689aee46",
+    "Adreno740-KMD": "11b4570f07099c1d1f59953f5503d81581cc58b2",
+    "QcomIris": "a795eca806acc5f3cb6be9d51aac6293f273e295",
+    "Adreno740-D3D11-DXVK": "88693534a0938bec3e3a52e04de25f8cd5a40dd2",
+    "Adreno740-D3D12-VKD3D": "c91987ff29732100e58fabc499fe11519e2fdcab",
+    "Adreno740-UMD-Mesa": "0f77b3f2644cd3c74fc2667b86d580d12b096d7e",
+    "uefi-uke": "7915ce3434d0a38f6e8fc66f288f4978cc969567",
+    "Silicium-ACPI": "9de69651c4c9987732d63f09e2ed63b6d7696138"
+  },
+  "files": {
+    "adreno732.inf": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-KMD",
+      "deployed_sha256": "9dce3e7c65dd48c77d5061f6d83881fa7369bbcc32d19cc1dab2edaf5df5c6e4",
+      "path": "Adreno732.inf",
+      "source_driverver": "12/12/2026,2.18.4.7",
+      "deployed_driverver": "12/12/2026,2.18.4.7",
+      "source_sha256": "9dce3e7c65dd48c77d5061f6d83881fa7369bbcc32d19cc1dab2edaf5df5c6e4"
+    },
+    "adreno732.sys": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-KMD",
+      "deployed_sha256": "152a19ab2527a6ebfdc7e99aa78bbaaa0235dd6fa501199af6d6551477f7030d",
+      "pe_sha256": "ab7f48492d54b5d97613e709998b0643aab5b7b5a2b25d092344091e6aae096a"
+    },
+    "adreno740_d3d11umd.dll": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-D3D11-DXVK",
+      "deployed_sha256": "47bfd61419037f3fd4283b64b89bd4cf782acff3394f365212722c766e667883",
+      "pe_sha256": "1fe4fcb79431015c9a0879fab1044c71144d838eeb2ad35064f8f27fc1d55959"
+    },
+    "adreno740_d3d11umd_x86.dll": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-D3D11-DXVK",
+      "deployed_sha256": "e6310fb5549aa82dfef67feda38a26fca1fb2dd0ca0a40323fd5ec46062d6b5c",
+      "pe_sha256": "a8a842086095b56b8fc94df72ab81c1a74041659f4ff4ab483d1d362c97da7a4"
+    },
+    "adreno740_d3d12umd.dll": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-D3D12-VKD3D",
+      "deployed_sha256": "2898758d4f91c7a374745675ccca54f7b7d0951975efe9df4ac818009d659f7b",
+      "pe_sha256": "983ebbf478c1c701351835d20391d3848efe9ab9000cb213dc4dd9ed4a96c302"
+    },
+    "adreno740_d3d12umd_x86.dll": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-D3D12-VKD3D",
+      "deployed_sha256": "47118611dce235ff5efd930d13f0bcf82922a2048f274226f19d6df043c1143b",
+      "pe_sha256": "c9c94db8799b68fb2032add2404bf80e3797da09303125394aed6f79c269e8b6"
+    },
+    "adreno740_ogl.dll": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-UMD-Mesa",
+      "deployed_sha256": "777775f4f4b141e48afd5acd9f4b09966cd5f7d7120ebb6c16277a2997e1ccde",
+      "pe_sha256": "e9dc93543b39f755830b8f7ec7d924434047789ab3b4d552ce2c28f336da641c"
+    },
+    "adreno740_ogl_x86.dll": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-UMD-Mesa",
+      "deployed_sha256": "076d7ad8eb42f30433d7682b846cf426d3d441844da097a4ac1df4ddad61e4e5",
+      "pe_sha256": "a064a01383421c9cbd8de7f892db1891c2b46b240d55185bfddcc20a500bf54a"
+    },
+    "vulkan_freedreno.dll": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-UMD-Mesa",
+      "deployed_sha256": "608b33b6551ba41641d2312cb97da8c10fbc2e7464ed5827dbb095dd8114c451",
+      "pe_sha256": "b7e6fa72665e77bac0db8a0ce579bde846c55bca454dfbb9d200124a581715e0"
+    },
+    "vulkan_freedreno_x86.dll": {
+      "package": "adreno732.inf",
+      "repo": "Adreno740-UMD-Mesa",
+      "deployed_sha256": "13d2f2297d7c1000fdf990a157f7985262b1002491cc97fbd65b8e86eef981be",
+      "pe_sha256": "befbe7b5971e607efdd473e4118bd764b40bd8dd7af22a7d03f27b3967db2509"
+    },
+    "qcomiris.inf": {
+      "package": "qcomiris.inf",
+      "repo": "QcomIris",
+      "deployed_sha256": "606a8eff5d4a736b8ad2493653b7445e826dc3c3038e1708065da827da24f3a1",
+      "path": "kmd/QcomIris.inf",
+      "source_driverver": "12/11/2026,2.6.1.1",
+      "deployed_driverver": "12/11/2026,2.6.1.2",
+      "source_sha256": "b7167d2fc03b6c3301375102422e784d4745791e7ae6f85bb87d7d58ea8bd0c6"
+    },
+    "qcomiris.sys": {
+      "package": "qcomiris.inf",
+      "repo": "QcomIris",
+      "deployed_sha256": "e83899d024ec1b6745e318fd17582ffa791edf63e73d225befea110295a6dfd5",
+      "pe_sha256": "02b53a134e358f6f012c9079aff5cbf3a1cca26a5eb8db101362a9b88b6f4620"
+    },
+    "winqcomirismft.dll": {
+      "package": "qcomiris.inf",
+      "repo": "QcomIris",
+      "deployed_sha256": "7a2e6b0be29a0d925303f4fe0f859cba2280eec90159b3ce4ebe03f2a13c0d65",
+      "pe_sha256": "6fd93927fc16382c134946f25a665a58f6f362933c16e331fa01cabd12028bfa"
+    },
+    "winqcomirismft_x86.dll": {
+      "package": "qcomiris.inf",
+      "repo": "QcomIris",
+      "deployed_sha256": "608c8746171ff84e3eed50f7c20cd032ee35ee7f1aa8e4a0987b0207630c0c05",
+      "pe_sha256": "99cac89d15ca1d0c6c02f4509019b0f6dfdd0d189bfee1c4a0f5604de740cfaf"
+    },
+    "uke_adsp.inf": {
+      "package": "uke_adsp.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "458d6201665db3d1b941795348efb6a5bd259313a13f995a19c284bc418097ed",
+      "path": "drivers/uke-adsp/uke_adsp.inf",
+      "source_driverver": "12/12/2026,1.0.0.23",
+      "deployed_driverver": "12/12/2026,1.0.0.23",
+      "source_sha256": "458d6201665db3d1b941795348efb6a5bd259313a13f995a19c284bc418097ed"
+    },
+    "uke_adsp.sys": {
+      "package": "uke_adsp.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "b5ccc8c19db2993fd809e4ed701a98921f56e15e1f806f9e99db6196da8ab881",
+      "pe_sha256": "09510529838723d3178281d39849d17fe131e5e8eff3af1c76d9c3a88be3af3a"
+    },
+    "uke_audio.inf": {
+      "package": "uke_audio.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "06d314f1929c4770bc95f34fba543421a0634ee7d194be11f608ce534addda29",
+      "path": "drivers/uke-audio/uke_audio.inf",
+      "source_driverver": "12/12/2026,1.0.0.68",
+      "deployed_driverver": "12/12/2026,1.0.0.68",
+      "source_sha256": "06d314f1929c4770bc95f34fba543421a0634ee7d194be11f608ce534addda29"
+    },
+    "uke_audio.sys": {
+      "package": "uke_audio.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "8e240c1db0fd87a4d9c7daec9fc1da020b204c92cac0205f4d0b737c8b0ae281",
+      "pe_sha256": "a86c3345a75127367c0658f7e0c890307495035251376e667d6a88d991de9ea5"
+    },
+    "uke_backlight.inf": {
+      "package": "uke_backlight.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "2c3f0ef39473c5e030b3116c83e4c51a1f5e098e35d252b3d0932afce2fd0959",
+      "path": "drivers/uke-backlight/uke_backlight.inf",
+      "source_driverver": "12/09/2026,1.0.0.5",
+      "deployed_driverver": "12/10/2026,1.0.0.6",
+      "source_sha256": "68c138831019f15f6a39f76209e49ce3f1236cdf0ff8f621d2b8034ed77ef73e"
+    },
+    "uke_backlight.sys": {
+      "package": "uke_backlight.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "903266c410595bfc7f0d7a400bd5aec0ea01e2b379aa97666d941a3ac21ab6ff",
+      "pe_sha256": "460d2e51c5442d290cba63dc9556264950dfaf13322acef1391dd830597aaf5c"
+    },
+    "uke_battery.inf": {
+      "package": "uke_battery.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "e3f209796e4ef3647f5f2a24b5aa81aa0608a1383191e5b4559fc89844082461",
+      "path": "drivers/uke-battery/uke_battery.inf",
+      "source_driverver": "12/09/2026,1.0.0.26",
+      "deployed_driverver": "12/10/2026,1.0.0.27",
+      "source_sha256": "8412ee44284bb0ff1b89d61ca1a68a33c10ef031efde3d92b4880da0f12ef705"
+    },
+    "uke_battery.sys": {
+      "package": "uke_battery.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "498a1b76b092bc4ef0589cf1a1ed328193bc1a8ba9191b2af091d18772257cb1",
+      "pe_sha256": "7f6eb93bd3ccee2261f99e4db10b12d8bc060709092b14d1161f38815a4563b6"
+    },
+    "uke_bt.inf": {
+      "package": "uke_bt.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "5dd42d5c550eab6f56bbb7438363a68b990a2369866975a8cdc4e279c7f465f6",
+      "path": "drivers/uke-bt/uke_bt.inf",
+      "source_driverver": "12/12/2026,1.0.0.24",
+      "deployed_driverver": "12/12/2026,1.0.0.24",
+      "source_sha256": "5dd42d5c550eab6f56bbb7438363a68b990a2369866975a8cdc4e279c7f465f6"
+    },
+    "uke_bt.sys": {
+      "package": "uke_bt.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "7412033e991fec5e18a1e3e3f7c00492004ef645ce76e9e185b3017e6ec37070",
+      "pe_sha256": "1d626468538cead6ab3745721d8eb5281beaa258027e5f6aad78763f6bde4e0f"
+    },
+    "uke_camera.inf": {
+      "package": "uke_camera.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "4a91c8a90579c541a6c618988c7b67c73ffbfb323d111208f563472538f033e4",
+      "path": "drivers/uke-camera/uke_camera.inf",
+      "source_driverver": "12/06/2026,2.0.0.15",
+      "deployed_driverver": "12/10/2026,2.0.0.16",
+      "source_sha256": "b7d2d45083be3d43c9d263abe23076460568c5b8d057c30e43159fcd9c5dd8cb"
+    },
+    "uke_camera.sys": {
+      "package": "uke_camera.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "7c8960b67137ea9bd09eebeadb41ba5b0ce96f7e771cc889878986fe25ae0989",
+      "pe_sha256": "95c0c7c967bfa7df8f3a57b273b6bd76d3b936b06ec5be0f609dd58fc297ca05"
+    },
+    "uke_gpio.inf": {
+      "package": "uke_gpio.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "2a1f15cfe3f680430516e5fdc96bdb11359c26483bdf03bd78869e2a7da42880",
+      "path": "drivers/uke-gpio/uke_gpio.inf",
+      "source_driverver": "12/12/2026,1.0.0.7",
+      "deployed_driverver": "12/12/2026,1.0.0.7",
+      "source_sha256": "2a1f15cfe3f680430516e5fdc96bdb11359c26483bdf03bd78869e2a7da42880"
+    },
+    "uke_gpio.sys": {
+      "package": "uke_gpio.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "b8690791fd563c00e6c98bae97590ac2732b2331ad6ce3a44a103c4c0ccafa32",
+      "pe_sha256": "cdc2d6eddb7eea536a5d8ba2f3c785c15ccf57d4f9cb71d8b9bcfcd961aba48f"
+    },
+    "uke_hall.inf": {
+      "package": "uke_hall.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "3f55b4afe6f0ac7b0fea939259177b587d0a6218acbe2e27206c83d2c751b956",
+      "path": "drivers/uke-hall/uke_hall.inf",
+      "source_driverver": "12/09/2026,1.0.0.2",
+      "deployed_driverver": "12/10/2026,1.0.0.3",
+      "source_sha256": "e543e61a41e800307521f4ba2e4803121a310069b88665a0c8415324b94135ec"
+    },
+    "uke_hall.sys": {
+      "package": "uke_hall.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "7e941d90584c665c0f22a4a3b8399b2142639d4138b32d2840158c44489811bd",
+      "pe_sha256": "c3d3d2ea75c757c430be7af24a6b2182cb4e957183c9d4c6dc39d3717d9c9aa0"
+    },
+    "uke_ir.inf": {
+      "package": "uke_ir.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "a68fc7f77626e9ba3a4175fe09f70ce68bf15eb38443c8da6019f8cd80c122ab",
+      "path": "drivers/uke-ir/uke_ir.inf",
+      "source_driverver": "11/27/2026,1.0.0.4",
+      "deployed_driverver": "12/10/2026,1.0.0.5",
+      "source_sha256": "8456ad1320a7d633e9370a425d6d0544edc22f1d87b404016bc450b4a8fcbbf7"
+    },
+    "uke_ir.sys": {
+      "package": "uke_ir.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "2bdf6daba54cf2cd8d0b04c4fa95e1f7c100d9ec494788a1b68ecd859681319a",
+      "pe_sha256": "05c5b13ad3347832aae64663412ab9a5f05e915afbd85e7634babb934b5b2c8a"
+    },
+    "uke_kbd.inf": {
+      "package": "uke_kbd.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "d914792b07e51abe23d2a44b63594043e8e1d5f03fe10d4b07de909d735f102a",
+      "path": "drivers/uke-kbd/uke_kbd.inf",
+      "source_driverver": "12/12/2026,1.0.0.29",
+      "deployed_driverver": "12/12/2026,1.0.0.29",
+      "source_sha256": "d914792b07e51abe23d2a44b63594043e8e1d5f03fe10d4b07de909d735f102a"
+    },
+    "uke_kbd.sys": {
+      "package": "uke_kbd.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "ec9647c1f23b539d6f6c3fc7946d6335b609e9c58cba219b741c603e1068264b",
+      "pe_sha256": "9edd00fc592701523cc99cfc198d58afdea83111d8a73a7de67878223897d8b6"
+    },
+    "uke_pen.inf": {
+      "package": "uke_pen.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "bd22a7eed6706441b3f38cc5501f5048ea8aef0767f6a0a5d958977c29464e5b",
+      "path": "drivers/uke-pen/uke_pen.inf",
+      "source_driverver": "12/10/2026,1.0.0.15",
+      "deployed_driverver": "12/11/2026,1.0.0.18",
+      "source_sha256": "6d6afba9bbaeb8e420f09e5ede0b28a2217063fb32caa5bbb4c11159a3140253"
+    },
+    "uke_pen.sys": {
+      "package": "uke_pen.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "9607eb50bb69a031b834da127a0d2cacd6414aad5034a3224f03cec322569ff8",
+      "pe_sha256": "ad638a03ac8949b0acd4671ac7b27c2ec2f81fe25356be3f405bc45ad9c25ae7"
+    },
+    "uke_pen_hidfix.inf": {
+      "package": "uke_pen_hidfix.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "ddf14be4a9df41b5f037042fd7fb1bdd2c8a3f67cb3aa83dde4724127497600a",
+      "path": "drivers/uke-pen/hidfix/uke_pen_hidfix.inf",
+      "source_driverver": "12/07/2026,1.0.0.8",
+      "deployed_driverver": "12/10/2026,1.0.0.9",
+      "source_sha256": "228672a181a196f2f19b9ff81dce8a690271db338834c8a73a0470a13379039f"
+    },
+    "uke_pen_hidfix.sys": {
+      "package": "uke_pen_hidfix.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "108df0c5f0178b6959435ba41165c79ccdf3e5e4063441ebc525afd4216a21ce",
+      "pe_sha256": "6e6f1e923087a024a306b0ceab6ab09ae3162606d0079e528cd29ba10a3dc298"
+    },
+    "uke_pmic_rtc.inf": {
+      "package": "uke_pmic_rtc.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "bf12c961c67a4ce054819b4a007399e98e00001102233eb9d2e80616d984a28c",
+      "path": "drivers/uke-pmic-rtc/uke_pmic_rtc.inf",
+      "source_driverver": "12/09/2026,1.0.0.1",
+      "deployed_driverver": "12/10/2026,1.0.0.2",
+      "source_sha256": "76663f20148dff4d2be665cee9dab86116c00bc56887ccdceb4594d7eda4cdc8"
+    },
+    "uke_pmic_rtc.sys": {
+      "package": "uke_pmic_rtc.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "374e1b89f53508c6a1370f9756cb3ebdb7e68005e0753aaa05cae28332cada53",
+      "pe_sha256": "a1f05f0eab6398e0b843582a98b2818396aaf326db14603e5247c422f5070944"
+    },
+    "uke_ppm_pep.inf": {
+      "package": "uke_ppm_pep.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "b816bea977dad0940f46b0d1dbfecc4bdf14f38dd3599a8464764ad84563ccf0",
+      "path": "drivers/uke-ppm-pep/uke_ppm_pep.inf",
+      "source_driverver": "12/09/2026,1.0.0.6",
+      "deployed_driverver": "12/10/2026,1.0.0.7",
+      "source_sha256": "062ef6d6eae1b9f9add92d9f697886a1ec7e52bbfe5c5cb815ec7518ad0189a9"
+    },
+    "uke_ppm_pep.sys": {
+      "package": "uke_ppm_pep.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "3908736868225285cc47101f26f584b4e4dd162a44d424d800acc4656fc25fc8",
+      "pe_sha256": "ef7b0756954e5c1314d5bcc4ec0b54ab5ce00b87ba0374c42ce8f8f47937dd78"
+    },
+    "uke_qtee.inf": {
+      "package": "uke_qtee.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "20183ae87235f1802b2b197a3d1279782ebeaf9a46cb67cf8b670aac5c22d3c8",
+      "path": "drivers/uke-qtee/inf/uke_qtee.inf",
+      "source_driverver": "12/12/2026,1.0.0.6",
+      "deployed_driverver": "12/12/2026,1.0.0.6",
+      "source_sha256": "20183ae87235f1802b2b197a3d1279782ebeaf9a46cb67cf8b670aac5c22d3c8"
+    },
+    "uke_qtee.sys": {
+      "package": "uke_qtee.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "25c314fd84284d4730e561984de467e0df58738f8e97eac719a57e7a45fca915",
+      "pe_sha256": "100577bdacb84d748783eeee6a58e3a7fa99b8aa5d0e9b1313d1928f2e46426f"
+    },
+    "uke_qup_i2c.inf": {
+      "package": "uke_qup_i2c.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "c582d2bd45a80b0fb56d47b56e37f9831867be29130530454d43b2534e3b3833",
+      "path": "drivers/uke-qup-i2c/uke_qup_i2c.inf",
+      "source_driverver": "12/12/2026,1.0.0.18",
+      "deployed_driverver": "12/12/2026,1.0.0.18",
+      "source_sha256": "c582d2bd45a80b0fb56d47b56e37f9831867be29130530454d43b2534e3b3833"
+    },
+    "uke_qup_i2c.sys": {
+      "package": "uke_qup_i2c.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "cb94e88d805f596bb22476f84a07ef23f6b05e044c88066ce3d8ece62386193b",
+      "pe_sha256": "280789fed10b8e858466b7b302e4fb9d1f8e71a42266ea1928ab64bd79c644f4"
+    },
+    "uke_qup_spi.inf": {
+      "package": "uke_qup_spi.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "f3e0cab5e8cafe1dd36ccdd774fe1cd3ca854aa3bcbb203f7f371d5f7f81fe24",
+      "path": "drivers/uke-qup-spi/uke_qup_spi.inf",
+      "source_driverver": "12/08/2026,1.0.0.10",
+      "deployed_driverver": "12/11/2026,1.0.0.16",
+      "source_sha256": "5749daef389d27e99e51222ec362c842bce7d7d6e72e64fd8b85fa6576c9f7e6"
+    },
+    "uke_qup_spi.sys": {
+      "package": "uke_qup_spi.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "d49e4353e6a262c47ded7c11ff03170780d2207f74a904d401a2f3c1c74831db",
+      "pe_sha256": "1cbd9cb0095693f2ef0aa1e36d94b3f4314ebb6ab56abfabb7e100aa9f6c84ed"
+    },
+    "uke_qup_uart.inf": {
+      "package": "uke_qup_uart.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "8a59f3ae5d6009ce56bb4052bf5ee314e4d713a4b0ef861cf00a0d83d11bd1ac",
+      "path": "drivers/uke-qup-uart/uke_qup_uart.inf",
+      "source_driverver": "11/19/2026,1.0.0.0",
+      "deployed_driverver": "12/11/2026,1.0.0.2",
+      "source_sha256": "3d0890c732af05a103fa40c7bca1521a2d235e91c8f2326c0c3a18ff94092f78"
+    },
+    "uke_qup_uart.sys": {
+      "package": "uke_qup_uart.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "8529f5cb4669609e5a0dd94662c1a7161f92f9f10090f5ef4339d2ecbd6bc755",
+      "pe_sha256": "5775bdd222469e1c423eb62efab1565c0c1758713ee2cdad45eb6253a6ed28ef"
+    },
+    "uke_sensors.dll": {
+      "package": "uke_sensors.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "ee31d629bfb362186cb6bdf088259be97ba3c2d041ab2b52b05d715fd7fd965b",
+      "pe_sha256": "934e0351bc8935cc1353ce59262afde69424414cf3cbe6a2c6a2bc874affef61"
+    },
+    "uke_sensors.inf": {
+      "package": "uke_sensors.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "2d27e4acdcfbf85ba860f152d2e544ca8d39397f878090aa8e060e1486455867",
+      "path": "drivers/uke-sensors/uke_sensors.inf",
+      "source_driverver": "12/12/2026,1.0.0.27",
+      "deployed_driverver": "12/12/2026,1.0.0.27",
+      "source_sha256": "2d27e4acdcfbf85ba860f152d2e544ca8d39397f878090aa8e060e1486455867"
+    },
+    "uke_soc_arb.inf": {
+      "package": "uke_soc_arb.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "32a26b120ba3bb8231b9570a22c209003d5a1d808575284ca4d82f6c91ea038f",
+      "path": "drivers/uke-soc-arb/inf/uke_soc_arb.inf",
+      "source_driverver": "12/09/2026,1.0.0.2",
+      "deployed_driverver": "12/11/2026,1.0.0.8",
+      "source_sha256": "3460d8e75b2f47eb663d75780de90d393041e0c44a4a5b73031c58a52f935aa8"
+    },
+    "uke_soc_arb.sys": {
+      "package": "uke_soc_arb.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "6826047ccfa53c569d4f7a2712d2e7ae7f89d85b5870d0845ce2edda76c965a9",
+      "pe_sha256": "8695f27f99634eccb23f930015f0465f4556609bf30c30a2fcbdcf6d58b8b3ff"
+    },
+    "uke_spmi.inf": {
+      "package": "uke_spmi.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "87f7805283e962fa0f1a171a7c05c9777220cefe389c35ebf738bd30359ce6c7",
+      "path": "drivers/uke-spmi/uke_spmi.inf",
+      "source_driverver": "12/09/2026,1.0.0.2",
+      "deployed_driverver": "12/10/2026,1.0.0.3",
+      "source_sha256": "bdfe63b3bfec46cb3f896b5f113ce3327b9e708bd06306d193361539c3a17ced"
+    },
+    "uke_spmi.sys": {
+      "package": "uke_spmi.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "6fd0480ca23038319958b7337edd9d401614129b9fa66249abd0add6640120ae",
+      "pe_sha256": "59f221ee68265fc786f32239aae897eb5dcc6dafb0b7e557918fd12c68ed2769"
+    },
+    "uke_spmi_buttons.inf": {
+      "package": "uke_spmi_buttons.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "9348313b5af81f1f63cd6eb28c1f12d2342c188e18f9d0c1b2ba789da2378e57",
+      "path": "drivers/uke-spmi-buttons/uke_spmi_buttons.inf",
+      "source_driverver": "12/09/2026,1.0.0.2",
+      "deployed_driverver": "12/10/2026,1.0.0.3",
+      "source_sha256": "f98440fd8c5fbf071df0ae9283a259ca160bdcd51b7178764ec9d3d39e077522"
+    },
+    "uke_spmi_buttons.sys": {
+      "package": "uke_spmi_buttons.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "b467be7e0355e5e8772c6f08ba994caed90572ba28eae31954a1a669985def2a",
+      "pe_sha256": "9624cf092bdfdd618911d015477be05e5d7e6f855303f1d5f8660291258f4733"
+    },
+    "uke_touch_hid.inf": {
+      "package": "uke_touch_hid.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "02946f5b7797b02095fe10c83e69a5fac4036b5134502a163a4398fe3117d720",
+      "path": "drivers/uke-touch-hid/uke_touch_hid.inf",
+      "source_driverver": "12/09/2026,1.0.0.22",
+      "deployed_driverver": "12/10/2026,1.0.0.23",
+      "source_sha256": "ebe475d36075f1b8aed04ef6390b5d0630ab3087aba996e255a9c5b8828fa30a"
+    },
+    "uke_touch_hid.sys": {
+      "package": "uke_touch_hid.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "1ffeaa6f31511d22dfe147748e6be419bb2234caf47a6b2433f5161747903a48",
+      "pe_sha256": "55fc26c37c1807acf7b21ae114a02f2d5a2a478ff0df7dd89b09dd3b7f536dd6"
+    },
+    "uke_tsens.inf": {
+      "package": "uke_tsens.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "67870dbfe351c5b92931adb0ebd91d196374bfb7959479d7abbce4e2ff5e0c32",
+      "path": "drivers/uke-tsens/uke_tsens.inf",
+      "source_driverver": "12/09/2026,1.0.0.1",
+      "deployed_driverver": "12/10/2026,1.0.0.2",
+      "source_sha256": "7b9bb1447a2fe8dc26700307248c184247f2b012ede8ee62c8332b5487e7c0f1"
+    },
+    "uke_tsens.sys": {
+      "package": "uke_tsens.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "38ec1816902d49e3a7eab6834a1b504948b4820479c7ecb32e84a48788527123",
+      "pe_sha256": "adef006376f45b950ce81f598c16ac64b3ec714642577d505d2bb811fe8cf1d0"
+    },
+    "uke_ufs.inf": {
+      "package": "uke_ufs.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "a6cc903410442ae34f09c13a1aa62db358e9464ae3e26377277bf79ec66066bf",
+      "path": "drivers/uke-ufs/uke_ufs.inf",
+      "source_driverver": "12/11/2026,1.0.0.11",
+      "deployed_driverver": "12/11/2026,1.0.0.12",
+      "source_sha256": "d2137ab610e652727288d7b03384bb301276cccd93b44b69a361428ddb39dc0c"
+    },
+    "uke_ufs.sys": {
+      "package": "uke_ufs.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "947c1dff294257f56900bbb1ed36adc1fdc7bf8f67309a3b4b367d00ebba0b06",
+      "pe_sha256": "01830388810824bec6e854fc6e5ee638a1f8846078344f09c3f2cf2cc9f16924"
+    },
+    "uke_usb_phy.inf": {
+      "package": "uke_usb_phy.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "9fc895c836239e734b1b53691ecc1870a7f5c8a6a0383c7b11897e9f6377d378",
+      "path": "drivers/uke-usb-phy/uke_usb_phy.inf",
+      "source_driverver": "12/11/2026,1.0.0.14",
+      "deployed_driverver": "12/11/2026,1.0.0.14",
+      "source_sha256": "9fc895c836239e734b1b53691ecc1870a7f5c8a6a0383c7b11897e9f6377d378"
+    },
+    "uke_usb_phy.sys": {
+      "package": "uke_usb_phy.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "d146294e9cb5ad8ce086e2d7aa8e166bde3cfa4a732d6e2480697abba61f6802",
+      "pe_sha256": "2c80d6ec76f57b4401abd2242e1c56336ff9729b5d6400524b92c47f27632e94"
+    },
+    "uke_wpss.inf": {
+      "package": "uke_wpss.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "ef802161da7cb1bcf31f6c05351af9260dc061d22946d058fed1ad6a41f27b24",
+      "path": "drivers/uke-wpss/inf/uke_wpss.inf",
+      "source_driverver": "12/12/2026,2.0.37.9",
+      "deployed_driverver": "12/12/2026,2.0.37.9",
+      "source_sha256": "ef802161da7cb1bcf31f6c05351af9260dc061d22946d058fed1ad6a41f27b24"
+    },
+    "uke_wpss.sys": {
+      "package": "uke_wpss.inf",
+      "repo": "uke-woa-repository",
+      "deployed_sha256": "fa9bba4c793b78aac40ec018a61d24b00032aa3d5312538b40af2b659554023a",
+      "pe_sha256": "1f5cf92a5986e8ef8ca93a314ec92080885cb552024dcdb4865c3334fa02cc66"
+    }
+  },
+  "acpi_sha256": {
+    "DSDT_minimal.aml": "58a3b51624d32c9101f072c011adc41c7908a1c97428bc9ce5528f4cfb37ce38",
+    "UkePeripherals.aml": "ff6d409941c576f086625bcba9218e84f3876ec00af3c0d2284febec94412c72",
+    "UkeUsb.aml": "e0aeaefe1d0826fa80322ddb2422443b2891b04e385d68a6b7658dcc2babf6da",
+    "UkeUfs.aml": "1b7f0164bd73898c0c440c24c5f4fcbf65ee539930523f9ee9709e03a0ca4180",
+    "UkeCpuCppc_amu.aml": "cb20528df3f0ddf3d5037c9d25c8f8423285eeb2c03eba092404d4302f2f3937",
+    "UkeSsdtEmpty.aml": "453b06eab24e439cc502124ef53cdb8c5dc65cd0dea6e71ff7e6865ab34fa80d"
+  },
+  "pen_helpers": {
+    "UkePenProRadio.exe": {
+      "repo": "uke-woa-repository",
+      "comparison_revision": "9455b0c2c5d937c1ade5067eb91e789ed047c9d1",
+      "comparison": "sections-identical",
+      "deployed_sha256": "211948af15ece0458aba23e1df9abcad30b91b10b3ec507a1163e4386e8d2a4e",
+      "deployed_text_sha256": "6cad52d132d5d1816b8b9b8e3fff451d08d54563a8592bc6784b50c9d0eb3631",
+      "rebuilt_text_sha256": "6cad52d132d5d1816b8b9b8e3fff451d08d54563a8592bc6784b50c9d0eb3631"
+    },
+    "UkePenAutoPair.exe": {
+      "repo": "uke-woa-repository",
+      "comparison_revision": "f79495cdcd30975b94a831c61e398eed689aee46",
+      "comparison": "constant-order-difference",
+      "deployed_sha256": "ac3c53ddca81042e9c86a9a55cfe72ef00281e6948570dcf465b41390a5d1741",
+      "deployed_text_sha256": "9b3e9e6f640f48c3e3dd2f692173842b070f0815e968713d3c34d5f8fe2f8362",
+      "rebuilt_text_sha256": "1957d0fdce9c3fc9fcf67a28ac619e5602bc7e5d14e2cb22f9dcb09c8eaffc93"
+    }
+  }
+}
