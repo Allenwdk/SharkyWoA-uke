@@ -1,4 +1,4 @@
-// Exercise D3D11 cross-process GEM lifetime and the SM7675 decoder profile mask.
+// Exercise D3D11 cross-process GEM lifetime, S4 contents and the SM7675 decoder profile mask.
 // Build with llvm-mingw clang++ -std=c++17 -O2 -static -ld3d11 -ldxguid.
 #include <windows.h>
 #include <d3d11.h>
@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
 
 using Microsoft::WRL::ComPtr;
@@ -118,6 +119,70 @@ struct Device {
     }
 };
 
+// Keep the original context, image and KMT handle alive through a real power
+// transition. The caller checks Kernel-Boot event 27 to distinguish S4 from S0.
+static LRESULT CALLBACK powerMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_POWERBROADCAST) {
+        if (wParam == PBT_APMSUSPEND || wParam == PBT_APMRESUMEAUTOMATIC)
+            PostMessageW(window, WM_APP, wParam, 0);
+        return TRUE;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+static bool waitForResume(HWND window) {
+    const UINT_PTR timer = SetTimer(window, 1, 15 * 60 * 1000, nullptr);
+    if (!timer) return false;
+    std::puts("RESUME_TEST=READY");
+    bool suspended = false;
+    bool resumed = false;
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.hwnd == window && msg.message == WM_TIMER && msg.wParam == timer) break;
+        if (msg.hwnd == window && msg.message == WM_APP) {
+            if (msg.wParam == PBT_APMSUSPEND) {
+                suspended = true;
+                std::puts("RESUME_TEST=SUSPEND");
+            } else if (msg.wParam == PBT_APMRESUMEAUTOMATIC && suspended) {
+                resumed = true;
+                break;
+            }
+        } else {
+            DispatchMessageW(&msg);
+        }
+    }
+    KillTimer(window, timer);
+    return resumed;
+}
+
+static bool resumeTest() {
+    Device producer;
+    HANDLE shared = nullptr;
+    if (!producer.start() || !producer.produce(&shared)) return false;
+    WNDCLASSW cls{};
+    cls.lpfnWndProc = powerMessage;
+    cls.hInstance = GetModuleHandleW(nullptr);
+    cls.lpszClassName = L"UkeTexturePowerTest";
+    if (!RegisterClassW(&cls)) return false;
+    HWND window = CreateWindowExW(0, cls.lpszClassName, L"", WS_POPUP,
+                                  0, 0, 0, 0, nullptr, nullptr, cls.hInstance, nullptr);
+    bool resumed = false;
+    if (window) {
+        HPOWERNOTIFY subscription = RegisterSuspendResumeNotification(window, DEVICE_NOTIFY_WINDOW_HANDLE);
+        if (subscription) {
+            resumed = waitForResume(window);
+            UnregisterSuspendResumeNotification(subscription);
+        }
+        DestroyWindow(window);
+    }
+    UnregisterClassW(cls.lpszClassName, cls.hInstance);
+    if (!resumed || !producer.read("after-resume")) return false;
+    Device consumer;
+    if (!consumer.start()) return false;
+    CHECK(consumer.device->OpenSharedResource(shared, IID_PPV_ARGS(&consumer.image)));
+    return consumer.read("import-after-resume");
+}
+
 static bool sharedTest() {
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE ready = CreateEventW(&sa, TRUE, FALSE, nullptr);
@@ -157,6 +222,11 @@ static bool sharedTest() {
 
 int main(int argc, char **argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc == 2 && std::strcmp(argv[1], "--resume") == 0) {
+        const bool ok = resumeTest();
+        std::printf("RESUME_TEST=%s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 1;
+    }
     if (argc == 4) {
         HANDLE args[3]{};
         for (int i = 0; i < 3; ++i)
