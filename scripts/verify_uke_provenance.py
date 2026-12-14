@@ -1,4 +1,4 @@
-"""Check flat exports of the Pad 7 deployment or independently rebuilt files."""
+"""Check flat or per-driver exports of the Pad 7 deployment or independently rebuilt files."""
 
 import argparse
 import hashlib
@@ -80,31 +80,45 @@ def verify_sources(root: Path, revisions: dict[str, str]) -> None:
     print(f"PASS: {len(revisions)} source revisions verified")
 
 
-def verify(root: Path, mode: str) -> None:
-    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+def verify(root: Path, mode: str, manifest_path: Path = MANIFEST) -> None:
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if mode == "sources":
         verify_sources(root, manifest["revisions"])
         return
+    # A rebuilt catalog embeds hashes of the newly signed binaries. Only
+    # compare catalogs on the device/export that produced the manifest.
+    expected = {
+        name: record for name, record in manifest["files"].items()
+        if mode == "deployed" or not name.endswith(".cat")
+    }
+    if not expected:
+        raise SystemExit(f"No {mode} files in {manifest_path}")
+    # GPU and Iris exports can live in separate subdirectories. Both
+    # packages may have their own build metadata with identical filenames.
     files = {}
-    for path in root.iterdir():
-        if path.is_file():
-            key = path.name.lower()
-            if key in files:
-                raise SystemExit(f"Duplicate file: {key}")
-            files[key] = path
-    expected = manifest["files"]
+    for path in root.rglob("*"):
+        key = path.name.lower()
+        if key not in expected or not path.is_file():
+            continue
+        if key in files:
+            raise SystemExit(f"Duplicate file: {key}")
+        files[key] = path
+    prefix = "deployed" if mode == "deployed" else "source"
     failures = []
     for name, record in expected.items():
         if name not in files:
             failures.append(f"{name} missing")
             continue
         data = files[name].read_bytes()
-        if name.endswith(".inf"):
-            prefix = "deployed" if mode == "deployed" else "source"
-            ok = (
-                digest(data) == record[prefix + "_sha256"]
-                and inf_version(data) == record[prefix + "_driverver"]
-            )
+        if name.endswith((".cat", ".json")):
+            ok = digest(data) == record[prefix + "_sha256"]
+        elif name.endswith(".inf"):
+            try:
+                ok = (digest(data) == record[prefix + "_sha256"]
+                      and inf_version(data) == record[prefix + "_driverver"])
+            except ValueError as error:
+                failures.append(f"{name} cannot be verified ({error})")
+                continue
         else:
             try:
                 ok = pe_digest(data, name) == record["pe_sha256"]
@@ -124,5 +138,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["sources", "deployed", "rebuilt"])
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--manifest", type=Path, default=MANIFEST,
+                        help="Source and file manifest for this deployment")
     args = parser.parse_args()
-    verify(args.directory, args.mode)
+    verify(args.directory, args.mode, args.manifest)
