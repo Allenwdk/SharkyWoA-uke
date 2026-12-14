@@ -78,7 +78,6 @@ def build(args: argparse.Namespace) -> None:
     out_dir = args.out.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     tools_out = out_dir / "tools"
-    tools_out.mkdir(exist_ok=True)
     fw_out = out_dir / "fw_video"
     fw_out.mkdir(exist_ok=True)
 
@@ -170,9 +169,15 @@ def build(args: argparse.Namespace) -> None:
         subprocess.run([
             sys.executable, str(ROOT / "scripts/uke_video_samples.py"), str(diagnostics),
         ], check=True)
+        for arch in ("aarch64", "i686"):
+            subprocess.run([
+                f"{arch}-w64-mingw32-clang++", "-std=c++17", "-O2", "-static",
+                "-Wall", "-Wextra", "-Werror", str(ROOT / "scripts/uke_d3d11va_verify.cpp"),
+                "-ld3d11", "-ldxguid", "-o", str(diagnostics / f"d3d11va-{arch}.exe"),
+            ], check=True)
 
         for item in out_dir.iterdir():
-            if item.name in ("tools", "fw_video"):
+            if item.name == "fw_video":
                 continue
             if item.is_dir():
                 shutil.rmtree(item)
@@ -180,7 +185,7 @@ def build(args: argparse.Namespace) -> None:
                 item.unlink()
         for item in pack.iterdir():
             shutil.copyfile(item, out_dir / item.name)
-        shutil.copytree(diagnostics, tools_out, dirs_exist_ok=True)
+        shutil.copytree(diagnostics, tools_out)
         fw_dst = fw_out / "vpu30_2v.mbn"
         if fw_src != fw_dst.resolve():
             shutil.copyfile(fw_src, fw_dst)

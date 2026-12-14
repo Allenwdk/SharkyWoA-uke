@@ -25,7 +25,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18 ffmpeg
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_gpu_host.c drivers/adreno740/kmd/src/a740_sched.c drivers/adreno740/kmd/src/dp.c drivers/adreno740/umd/d3d12/fd740_d3d12umd.c -o /tmp/test_gpu && /tmp/test_gpu
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_dp_audio_host.c drivers/adreno740/kmd/src/dp.c -o /tmp/test_dp_audio && /tmp/test_dp_audio
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/tests/test_d3d11_video_host.c -o /tmp/test_d3d11_video && /tmp/test_d3d11_video
@@ -36,6 +36,7 @@ jobs:
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/umd/d3d11/tests/test_d3d11_dxvk_host.c -o /tmp/test_d3d11_dxvk_new && /tmp/test_d3d11_dxvk_new
       - run: CC=clang-18 python3 drivers/adreno740/umd/d3d11/tests/test_shared_residency.py
       - run: python3 scripts/test_uke_provenance.py
+      - run: python3 scripts/test_uke_video_samples.py
       - name: Exercise uke display, power, memory and scheduler paths
         working-directory: drivers/adreno740/kmd
         run: |
@@ -54,6 +55,8 @@ jobs:
           CC=clang-18 python3 tests/test_msm_eviction.py
           CC=clang-18 python3 tests/test_irq_rearm.py
           CC=clang-18 python3 tests/test_vidmm_ownership.py
+          CC=clang-18 python3 tests/test_dmabuf.py
+          CC=clang-18 python3 tests/test_panel_commit.py
 
   build-wddm-kmd-arm64:
     runs-on: windows-latest
