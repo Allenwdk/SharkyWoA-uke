@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-compile, test-sign, and package QcomIris SM7675 VPU KMD + MFT + vpu30_2v firmware + iris_verify."""
+"""Build, test-sign and package SM7675 Iris, its transforms, firmware and diagnostics."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,10 +36,20 @@ KMD_SOURCES = (
     "kits/ArmSmmu4K/ArmSmmu4KLive.c",
 )
 
-MFT_ENTRIES = (
-    ("SharkyWoA-sheng/dist/drivers/QcomIris/WinQcomIrisMft.dll", "WinQcomIrisMft.dll"),
-    ("SharkyWoA-sheng/dist/drivers/QcomIris/WinQcomIrisMft_x86.dll", "WinQcomIrisMft_x86.dll"),
-)
+
+def build_mft(root: Path, pack: Path) -> None:
+    """Build both SM7675 transforms with the same codec set as QcomIris.sys."""
+    for target, suffix, flags in (
+        ("aarch64", "", ["-marm64x"]),
+        ("i686", "_x86", ["-Wl,--kill-at", "-Wl,--enable-stdcall-fixup"]),
+    ):
+        subprocess.run([
+            f"{target}-w64-mingw32-clang", "-shared", "-O2", "-fno-stack-protector",
+            "-Wall", "-Wextra", "-Werror", "-DQCOM_IRIS_NO_AV1", *flags,
+            "-Ikmd", "-Imft", "-Iinclude", "mft/WinQcomIrisMft.c", "mft/WinQcomIrisMft.def",
+            "-static-libgcc", "-Wl,--subsystem,windows", "-lkernel32",
+            "-o", str(pack / f"WinQcomIrisMft{suffix}.dll"),
+        ], cwd=root, check=True)
 
 
 def file_digest(path: Path) -> str:
@@ -64,7 +73,6 @@ def build(args: argparse.Namespace) -> None:
     kit_inc = args.kit.resolve(strict=True)
     wdk_lib = args.wdk_arm64.resolve(strict=True) / "Lib/10.0.26100.0/km/ARM64"
     sdk_lib = args.sdk_arm64.resolve(strict=True) / "um/arm64"
-    sheng_zip = args.sheng_zip.resolve(strict=True)
     fw_src = args.fw.resolve(strict=True)
 
     out_dir = args.out.resolve()
@@ -81,7 +89,7 @@ def build(args: argparse.Namespace) -> None:
         cflags = [
             "--target=aarch64-pc-windows-msvc",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-mno-stack-arg-probe",
-            "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-unknown-pragmas", "-Wno-sign-compare",
+            "-O2", "-Wall", "-Wextra", "-Werror",
             f"-I{kit_inc}",
             f"-I{iris_root / 'kmd/kmd_inc'}",
             f"-I{iris_root / 'kmd'}",
@@ -125,15 +133,7 @@ def build(args: argparse.Namespace) -> None:
         shutil.copyfile(iris_root / "kmd/QcomIris.inf", pack / "QcomIris.inf")
         shutil.copyfile(signed_sys, pack / "QcomIris.sys")
 
-        if args.mft_dir and (args.mft_dir / "WinQcomIrisMft.dll").is_file():
-            for _, dst_name in MFT_ENTRIES:
-                shutil.copyfile(args.mft_dir / dst_name, pack / dst_name)
-                print(f"[MFT] Staged custom {dst_name}")
-        else:
-            with zipfile.ZipFile(sheng_zip) as zf:
-                for zip_member, dst_name in MFT_ENTRIES:
-                    (pack / dst_name).write_bytes(zf.read(zip_member))
-                    print(f"[MFT] Extracted upstream {dst_name} from {sheng_zip.name}")
+        build_mft(iris_root, pack)
 
         cat_dst = pack / "QcomIris.cat"
         subprocess.run([
@@ -149,7 +149,7 @@ def build(args: argparse.Namespace) -> None:
         v_exe = work / "iris_verify.exe"
         subprocess.run([
             args.clang, "--target=aarch64-pc-windows-msvc", "-ffreestanding", "-fno-builtin",
-            "-O2", "-Wall", "-Wextra",
+            "-O2", "-Wall", "-Wextra", "-Werror",
             "-I", str(clang_res), "-I", str(iris_root / "kmd"), "-I", str(iris_root / "tools"),
             "-c", str(iris_root / "tools/iris_verify.c"), "-o", str(v_obj),
         ], check=True)
@@ -157,6 +157,18 @@ def build(args: argparse.Namespace) -> None:
             args.lld_link, "/NOLOGO", "/SUBSYSTEM:CONSOLE", "/ENTRY:mainCRTStartup",
             "/NODEFAULTLIB", "/DYNAMICBASE", "/NXCOMPAT",
             f"/OUT:{v_exe}", str(v_obj), str(sdk_lib / "kernel32.Lib"),
+        ], check=True)
+
+        diagnostics = work / "tools"
+        diagnostics.mkdir()
+        shutil.copyfile(v_exe, diagnostics / v_exe.name)
+        subprocess.run([
+            "aarch64-w64-mingw32-clang", "-Wall", "-Wextra", "-Werror", "-O2",
+            "-I", str(iris_root / "kmd"), str(iris_root / "tools/iris_readback.c"),
+            "-o", str(diagnostics / "iris_readback.exe"),
+        ], check=True)
+        subprocess.run([
+            sys.executable, str(ROOT / "scripts/uke_video_samples.py"), str(diagnostics),
         ], check=True)
 
         for item in out_dir.iterdir():
@@ -168,8 +180,10 @@ def build(args: argparse.Namespace) -> None:
                 item.unlink()
         for item in pack.iterdir():
             shutil.copyfile(item, out_dir / item.name)
-        shutil.copyfile(v_exe, tools_out / "iris_verify.exe")
-        shutil.copyfile(fw_src, fw_out / "vpu30_2v.mbn")
+        shutil.copytree(diagnostics, tools_out, dirs_exist_ok=True)
+        fw_dst = fw_out / "vpu30_2v.mbn"
+        if fw_src != fw_dst.resolve():
+            shutil.copyfile(fw_src, fw_dst)
 
         manifest = {
             "target": "uke-qcomiris-vpu30_2v",
@@ -191,9 +205,8 @@ def main() -> None:
     p.add_argument("--kit", type=Path, default=WS_ROOT / "SM8550Kit/include")
     p.add_argument("--wdk-arm64", type=Path, default=host / "wdk/microsoft.windows.wdk.arm64/c")
     p.add_argument("--sdk-arm64", type=Path, default=host / "sdk/microsoft.windows.sdk.cpp.arm64/c")
-    p.add_argument("--sheng-zip", type=Path, default=ROOT / "dist/adreno-upstream/SharkyWoA-sheng-installer-v1.1.10.zip")
-    p.add_argument("--fw", type=Path, default=Path("/home/allenwdk/UniXNU/UniXNU-uke/.cache/firmware/uke-video-4.0.4/vpu30_2v.mbn"))
-    p.add_argument("--mft-dir", type=Path, default=WS_ROOT / "QcomIris/out/iris-mft")
+    p.add_argument("--fw", type=Path, default=ROOT / "dist/qcomiris-pack/fw_video/vpu30_2v.mbn",
+                   help="Stock uke vpu30_2v.mbn extracted locally")
     p.add_argument("--cert", type=Path, default=host / "uke-gpu-signing/uke-gpu-test.pem")
     p.add_argument("--key", type=Path, default=host / "uke-gpu-signing/uke-gpu-test.key")
     p.add_argument("--clang", default="/usr/bin/clang")
