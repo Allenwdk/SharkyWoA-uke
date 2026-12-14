@@ -13,7 +13,7 @@ python scripts/build_uke_drivers.py --fetch-wdk dist/wdk --bt-firmware C:/path/t
 
 需要测试签名时，给构建命令加 `--thumbprint <测试证书指纹> --certificate <DER 格式 CER>`。证书应在 Windows 当前用户的签名证书存储中。签名步骤会在本地重新生成并签署驱动目录的 CAT。
 
-清单涵盖上游全部 25 份 INF，包括 Pen Pro HID 修复包。手写笔工具随驱动包输出。上游的 `uke-gpu` 是研究源码，`uke-touch-thp` 是离线工具，两者由 `--inventory` 记录。完整的 A732 WDDM 驱动另行接入。
+清单涵盖上游全部 25 份 INF，包括 Pen Pro HID 修复包。手写笔工具随驱动包输出。上游的 `uke-gpu` 是研究源码，`uke-touch-thp` 是离线工具，两者由 `--inventory` 记录。平板实际使用的 [Adreno 732 图形栈与 Iris 硬件视频驱动](docs/uke-graphics.md) 单独构建、签名和验证。
 
 Linux 可通过 [build_uke_ufs_probe.py](scripts/build_uke_ufs_probe.py) 使用 LLVM 和官方 Windows SDK/WDK 构建单独的 UFS 诊断包。该脚本校验 ARM64 架构和 `storport.sys` 导入，使用本地证书签名，并调用 SharkyWoA 的 CAT 生成器。此诊断包通过 `--pe-only --bundle` 接入 WinPE。
 

@@ -1,0 +1,147 @@
+{
+  "revisions": {
+    "Adreno740-KMD": "4264f9583ea1b048d393332efb809b86a2b303db",
+    "QcomIris": "4ea59dec2b553c3e4ce043c1ccb1f73bb9312e7b",
+    "Adreno740-D3D11-DXVK": "37ba1c7aedc830104b57136882e36ce681e5901f",
+    "Adreno740-D3D12-VKD3D": "f0d795390abd17ab1ef8eb4bf659fe8af2249903",
+    "Adreno740-UMD-Mesa": "79516d47a3289bb733a6e4122669b868b570eba3"
+  },
+  "files": {
+    "adreno732.cat": {
+      "repo": "Adreno740-KMD",
+      "package": "adreno732.inf",
+      "deployed_sha256": "2d4af3bd17b23c8b47638e87f2279a503c12bf96da1d2ff70e56a6350ed2755d"
+    },
+    "adreno732.inf": {
+      "repo": "Adreno740-KMD",
+      "package": "adreno732.inf",
+      "deployed_sha256": "83a40674399cdb687c1db53954026c2f48340b7404ce3948168ca8d221089f10",
+      "path": "Adreno732.inf",
+      "source_driverver": "12/15/2026,2.19.1.0",
+      "deployed_driverver": "12/15/2026,2.19.1.0",
+      "source_sha256": "83a40674399cdb687c1db53954026c2f48340b7404ce3948168ca8d221089f10"
+    },
+    "adreno732.sys": {
+      "repo": "Adreno740-KMD",
+      "package": "adreno732.inf",
+      "deployed_sha256": "f710d780c47aef15bc9569739fa74e9d9409a0091d542c348410ed4ace2b67b4",
+      "pe_sha256": "11188943f1f187e196d41cc056eda537cdf51745a9f7ccbf231592572ad7e3bc"
+    },
+    "adreno740_d3d11umd.dll": {
+      "repo": "Adreno740-D3D11-DXVK",
+      "package": "adreno732.inf",
+      "deployed_sha256": "45ea4267dc03e66b35d86ce5aca1a5fbaaa54c209d821641883619361e8f940a",
+      "pe_sha256": "807a63c8acfb2174eeefa4c28a2d0b75f6d0b5eaea424e3104e88059a643e2a9"
+    },
+    "adreno740_d3d11umd_x86.dll": {
+      "repo": "Adreno740-D3D11-DXVK",
+      "package": "adreno732.inf",
+      "deployed_sha256": "87c930a86b184e093ed69a48922c5cdc8c25be8ab6ec6d3ce850be3a68b0fae0",
+      "pe_sha256": "8cc7f05127faaad2fb6bad56d58f11076fed028f58f8f9f5fecb41d850b4078e"
+    },
+    "adreno740_d3d12umd.dll": {
+      "repo": "Adreno740-D3D12-VKD3D",
+      "package": "adreno732.inf",
+      "deployed_sha256": "790e3fa8f724d1f543e652b79e634cb9ea68e79df57ec0d68ad535e88e4fb6fa",
+      "pe_sha256": "9c356d66062c6caf57cc517621e35ab5528c4b5a71a07af0f84f3600887d6794"
+    },
+    "adreno740_d3d12umd_x86.dll": {
+      "repo": "Adreno740-D3D12-VKD3D",
+      "package": "adreno732.inf",
+      "deployed_sha256": "b3cf9ead92026854bbd33e78fa70be74f0e7b500c9bb84ec76e94849f78ae351",
+      "pe_sha256": "0d3a7183d7560fe50138bf1b57f168fafe70a8ea490f70aede663794c38b0618"
+    },
+    "adreno740_ogl.dll": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "e754d1a65a6e86acf1ebd124e824c94d52372809ab9aedc52997e1269869f5fc",
+      "pe_sha256": "4cf2634dab3c6c68e80cacf708b7e2f70d86f25ab56d5ed1d2fc3645a7d57b89"
+    },
+    "adreno740_ogl_freedreno.dll": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "3df24d8572cd0d66b1e61a6d3b68a160a8267e3888e7176095d6092d93cb3b54",
+      "pe_sha256": "af8808eeb546d78bfe2ad730391b76ed0416a7212d3696e83e0f8ce6122058a0"
+    },
+    "adreno740_ogl_freedreno_x86.dll": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "94274dc2f100ae024fed44ad72fe089ca9a20c28c6f3dfa908a36c7cc18d9e75",
+      "pe_sha256": "7587210ff4e457a13ae2a8db247e9c14304ebf4189cf01154591bd35652c8bdc"
+    },
+    "adreno740_ogl_x86.dll": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "1838f902098df7debf213c654e6fc8a405367b3c51b5ad9c0ef84148042ad7f2",
+      "pe_sha256": "b1ad08958ad610a7b6bb1adf26e6787a84d674b504a283125e69f9642b5fb15a"
+    },
+    "adreno740_ogl_zink.dll": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "a1974e5bcd30bffb6c10b079b902cc3dac882df5b8af029a958a60120a05e10b",
+      "pe_sha256": "38b624e0f10f3ae9747664c90a151f823d60ee7387e2ea7b2a41293f2342411c"
+    },
+    "adreno740_ogl_zink_x86.dll": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "51e4e51d2e786aa6eac8f3b8a6214af9922292cd8d02207fe3d5dd5a3596ea62",
+      "pe_sha256": "b5a64485e1df792e369a8cd3f0bd4443075cc59a1989ac54160cac03ed2e5cb6"
+    },
+    "freedreno_icd.aarch64.json": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "ccda3c9249d03c47a3781dcb2248f5ad9caad84e1cf456050450f58191f7940a",
+      "source_sha256": "ccda3c9249d03c47a3781dcb2248f5ad9caad84e1cf456050450f58191f7940a"
+    },
+    "freedreno_icd.x86.json": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "95a111b25ea6801bd25e738ebf28cb1558ba2ad9bdd8bc34b7211c3f1069d17d",
+      "source_sha256": "95a111b25ea6801bd25e738ebf28cb1558ba2ad9bdd8bc34b7211c3f1069d17d"
+    },
+    "vulkan_freedreno.dll": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "2f9203191908d81164679d45b232341e04e763d3e89cc02c16a8424a3ad6d129",
+      "pe_sha256": "9c513d1220ba4cd3095179b5a7b86b5a075d72efc50e1e0288949c3a0f148172"
+    },
+    "vulkan_freedreno_x86.dll": {
+      "repo": "Adreno740-UMD-Mesa",
+      "package": "adreno732.inf",
+      "deployed_sha256": "35710805a4f31ce668856acc1b08772316e5e33522e87dcca9126f5b588a17d3",
+      "pe_sha256": "171aa65ba10c55ebbff18b947106761f8afd36af53eea915e62256179ef9c018"
+    },
+    "qcomiris.cat": {
+      "repo": "QcomIris",
+      "package": "qcomiris.inf",
+      "deployed_sha256": "7a36bd88fcd49880136e7d623d2201e1f8071c8275b626c373a83a48af20c78e"
+    },
+    "qcomiris.inf": {
+      "repo": "QcomIris",
+      "package": "qcomiris.inf",
+      "deployed_sha256": "80ad5f4cb74780ca25101c499a4f69326cf6db2fa49022e71e2358776ef8f754",
+      "path": "kmd/QcomIris.inf",
+      "source_driverver": "12/14/2026,2.6.1.3",
+      "deployed_driverver": "12/14/2026,2.6.1.3",
+      "source_sha256": "80ad5f4cb74780ca25101c499a4f69326cf6db2fa49022e71e2358776ef8f754"
+    },
+    "qcomiris.sys": {
+      "repo": "QcomIris",
+      "package": "qcomiris.inf",
+      "deployed_sha256": "7fa1b60a43b21d58d5e5d446a65e777ecef66e2369818a8bb9242ca27a756b81",
+      "pe_sha256": "dd32eefc4e977f74e3407352f5678cfeb7c2ac3aea95ed9a0a33b77430fb5d7e"
+    },
+    "winqcomirismft.dll": {
+      "repo": "QcomIris",
+      "package": "qcomiris.inf",
+      "deployed_sha256": "67cd9688b1fba623da9cf157c403f7abfc47d6370cfa0b71a5351bd1fcff4a5d",
+      "pe_sha256": "226112ee6ff6eb4b4abb10a41f3cac0209cf060e98cbc59cb59d390641427402"
+    },
+    "winqcomirismft_x86.dll": {
+      "repo": "QcomIris",
+      "package": "qcomiris.inf",
+      "deployed_sha256": "2abdeb50b5cd1be945df2dc1c3ca9c149ca84858d240250a3554ee02a25b25b6",
+      "pe_sha256": "e8824665064f2cad53d7b9a465e6b13b544f3013dccfee6cf2c80553c1d38692"
+    }
+  }
+}
