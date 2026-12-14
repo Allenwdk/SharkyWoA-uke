@@ -1,9 +1,14 @@
-name: Build & Test Adreno740
+name: Build & Test Adreno732
 
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   LLVM_MINGW_TAG: "20261117"
@@ -18,12 +23,37 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_gpu_host.c drivers/adreno740/kmd/src/a740_sched.c drivers/adreno740/kmd/src/dp.c drivers/adreno740/umd/d3d12/fd740_d3d12umd.c -o /tmp/test_gpu && /tmp/test_gpu
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror -DADRN_HOST_TEST=1 drivers/adreno740/tests/test_dp_audio_host.c drivers/adreno740/kmd/src/dp.c -o /tmp/test_dp_audio && /tmp/test_dp_audio
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/tests/test_d3d11_video_host.c -o /tmp/test_d3d11_video && /tmp/test_d3d11_video
       - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/tests/test_d3d11_dxvk_host.c -o /tmp/test_d3d11_dxvk && /tmp/test_d3d11_dxvk
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_disp_rotate_host.c -o /tmp/test_disp_rotate && /tmp/test_disp_rotate
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_disp_mpo_host.c drivers/adreno740/kmd/src/disp_mpo.c -o /tmp/test_disp_mpo && /tmp/test_disp_mpo
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/kmd/tests/test_msm_present_host.c -o /tmp/test_msm_present && /tmp/test_msm_present
+      - run: clang-18 -fsanitize=address,undefined -O1 -g -Wall -Wextra -Werror drivers/adreno740/umd/d3d11/tests/test_d3d11_dxvk_host.c -o /tmp/test_d3d11_dxvk_new && /tmp/test_d3d11_dxvk_new
+      - run: CC=clang-18 python3 drivers/adreno740/umd/d3d11/tests/test_shared_residency.py
+      - run: python3 scripts/test_uke_provenance.py
+      - name: Exercise uke display, power, memory and scheduler paths
+        working-directory: drivers/adreno740/kmd
+        run: |
+          for test in tests/*_host.c; do
+            sources=()
+            case "$test" in
+              *test_dp_linux1to1*) sources=(src/dp.c) ;;
+              *test_disp_mpo*) sources=(src/disp_mpo.c) ;;
+              *test_mainline*|*test_wave2*) sources=(src/a740_sched.c) ;;
+            esac
+            clang-18 -std=c11 -fsanitize=address,undefined -fno-sanitize-recover=all -O1 -g -Wall -Wextra -Werror \
+              -DADRENO_TARGET_UKE=1 -I. -Isrc "$test" "${sources[@]}" -o /tmp/uke-host
+            /tmp/uke-host
+          done
+          CC=clang-18 python3 tests/test_msm_lifecycle.py
+          CC=clang-18 python3 tests/test_msm_eviction.py
+          CC=clang-18 python3 tests/test_irq_rearm.py
+          CC=clang-18 python3 tests/test_vidmm_ownership.py
 
   build-wddm-kmd-arm64:
     runs-on: windows-latest
@@ -31,6 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Locate or install VS ARM64 MSVC tools
         shell: powershell
@@ -97,7 +128,7 @@ jobs:
           "UM_VER=$umVer"     | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "Kits: KM=$kmVer ($kitsDir) UM=$umVer ($umRoot)"
 
-      - name: Compile Adreno740.sys (WDDM 2.7 ARM64 KMD) & fd740_d3d12umd.dll
+      - name: Compile Adreno732.sys (WDDM 2.7 ARM64 KMD) & fd740_d3d12umd.dll
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -116,28 +147,38 @@ jobs:
           & clang --target=aarch64-pc-windows-msvc -c drivers\adreno740\kmd\src\smc_arm64.S -o "$outDir\scm_arm64.obj"
           if ($LASTEXITCODE -ne 0) { throw "clang smc_arm64.S failed" }
 
-          $srcs = @('ddi.c','hw.c','eng.c','msm.c','disp.c','dp.c','a740_sched.c','log.c')
+          $srcs = @('ddi.c','hw.c','eng.c','msm.c','disp.c','disp_mpo.c','dp.c','a740_sched.c','log.c')
           $objs = @("$outDir\scm_arm64.obj")
           foreach ($s in $srcs) {
             $obj = "$outDir\" + ($s -replace '\.c$','.obj')
-            & $cl /nologo /c /kernel /Zl /GS /Oi /O2 /W3 /D_ARM64_ /DARM64 /DNTDDI_VERSION=0x0A000010 /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DSHENG_3048x2032=1 `
-              /I"drivers\adreno740\kmd" /I"drivers\adreno740\kmd\src" /I"$kmInc\km" /I"$kmInc\km\crt" /I"$kmInc\shared" /I"$umInc\shared" /I"$umInc\um" /I"$msvcInc" `
+            & $cl /nologo /c /kernel /Zl /GS /Oi /O2 /W4 /WX /external:W0 /utf-8 `
+              /D_ARM64_=1 /DARM64=1 /D_WIN64=1 /DWINNT=1 /DNTDDI_VERSION=0x0A00000F /D_WIN32_WINNT=0x0A00 `
+              /DADRENO_TARGET_UKE=1 /DPOOL_ZERO_DOWN_LEVEL_SUPPORT=1 /D_NO_CRT_STDIO_INLINE `
+              /I"drivers\adreno740\kmd" /I"drivers\adreno740\kmd\src" `
+              "/external:I$kmInc\km" "/external:I$kmInc\km\crt" "/external:I$umInc\shared" `
+              "/external:I$kmInc\shared" "/external:I$umInc\ucrt" "/external:I$msvcInc" `
               "drivers\adreno740\kmd\src\$s" "/Fo$obj"
             if ($LASTEXITCODE -ne 0) { throw "cl failed on $s" }
             $objs += $obj
           }
 
-          & $link /nologo /DRIVER /SUBSYSTEM:NATIVE,10.00 /ENTRY:DriverEntry /NODEFAULTLIB /INTEGRITYCHECK /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA `
+          $rcExe = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $rcExe) { throw "rc.exe is required for the Adreno732 version resource" }
+          & $rcExe.FullName /nologo /fo "$outDir\adreno732.res" drivers\adreno740\kmd\src\adreno732.rc
+          if ($LASTEXITCODE -ne 0) { throw "rc.exe failed on adreno732.rc" }
+          $objs += "$outDir\adreno732.res"
+
+          & $link /nologo /WX /DRIVER /MACHINE:ARM64 /SUBSYSTEM:NATIVE,10.00 /ENTRY:GsDriverEntry /NODEFAULTLIB /INTEGRITYCHECK /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA `
             "/LIBPATH:$kmLib\km\arm64" "/LIBPATH:$msvcLib" `
-            /OUT:"$outDir\Adreno740.sys" $objs ntoskrnl.lib hal.lib displib.lib libcntpr.lib ntstrsafe.lib BufferOverflowFastFailK.lib
-          if ($LASTEXITCODE -ne 0) { throw "link Adreno740.sys failed" }
+            /OUT:"$outDir\Adreno732.sys" $objs ntoskrnl.lib hal.lib displib.lib libcntpr.lib ntstrsafe.lib BufferOverflowFastFailK.lib wdm.lib
+          if ($LASTEXITCODE -ne 0) { throw "link Adreno732.sys failed" }
 
           & $cl /nologo /LD /O2 /W3 /I"drivers\adreno740\kmd" /I"$umInc\um" /I"$umInc\shared" /I"$umInc\ucrt" /I"$msvcInc" `
             drivers\adreno740\umd\d3d12\fd740_d3d12umd.c /Fe:"$outDir\fd740_d3d12umd.dll" `
             /link "/LIBPATH:$umLib\um\arm64" "/LIBPATH:$umLib\ucrt\arm64" "/LIBPATH:$msvcLib"
           if ($LASTEXITCODE -ne 0) { throw "cl fd740_d3d12umd.dll failed" }
 
-          Copy-Item drivers\adreno740\kmd\Adreno740.inf "$outDir\Adreno740.inf"
+          Copy-Item drivers\adreno740\kmd\Adreno732.inf "$outDir\Adreno732.inf"
           Get-ChildItem $outDir | Select-Object Name, Length
 
       - name: Compile & Run Native Windows WDDM D3D12 & D3D11 DXVK UMD Mock Tests
@@ -217,9 +258,9 @@ jobs:
         with:
           name: adreno740-arm64
           path: |
-            out/arm64/Adreno740.sys
+            out/arm64/Adreno732.sys
             out/arm64/fd740_d3d12umd.dll
-            out/arm64/Adreno740.inf
+            out/arm64/Adreno732.inf
 
   build-d3d11-dxvk-arm64x:
     runs-on: ubuntu-24.04
@@ -227,6 +268,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Install build tools & llvm-mingw (LLVM 23 ARM64X)
         run: |
@@ -285,6 +327,8 @@ jobs:
           exp = subprocess.check_output(["llvm-readobj", "--coff-exports", path], text=True, errors="ignore")
           assert re.search(r"Name:\s*OpenAdapter10_2\b", exp), f"Missing undecorated OpenAdapter10_2!\n{exp}"
           assert "OpenAdapter10_2@" not in exp, f"Decorated OpenAdapter10_2@ found!\n{exp}"
+          assert re.search(r"Name:\s*A740D11SetWsiShell\b", exp), f"Missing undecorated A740D11SetWsiShell!\n{exp}"
+          assert "A740D11SetWsiShell@" not in exp, f"Decorated A740D11SetWsiShell@ found!\n{exp}"
           imp = subprocess.check_output(["llvm-readobj", "--coff-imports", path], text=True, errors="ignore")
           imported_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", imp, re.I)))
           print("Imported DLLs (ARM64X D3D11 DXVK):", imported_dlls)
@@ -333,6 +377,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Install build tools & llvm-mingw (i686 WOW64)
         run: |
@@ -390,6 +435,8 @@ jobs:
           exp = subprocess.check_output(["llvm-readobj", "--coff-exports", path], text=True, errors="ignore")
           assert re.search(r"Name:\s*OpenAdapter10_2\b", exp), f"Missing undecorated OpenAdapter10_2!\n{exp}"
           assert "OpenAdapter10_2@" not in exp, f"Decorated OpenAdapter10_2@ found!\n{exp}"
+          assert re.search(r"Name:\s*A740D11SetWsiShell\b", exp), f"Missing undecorated A740D11SetWsiShell!\n{exp}"
+          assert "A740D11SetWsiShell@" not in exp, f"Decorated A740D11SetWsiShell@ found!\n{exp}"
           imp = subprocess.check_output(["llvm-readobj", "--coff-imports", path], text=True, errors="ignore")
           imported_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", imp, re.I)))
           print("Imported DLLs (x86 WOW64 D3D11 DXVK):", imported_dlls)
@@ -414,6 +461,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Install Meson, Ninja & llvm-mingw (LLVM 23 ARM64X)
         run: |
@@ -445,7 +493,8 @@ jobs:
           git -C /tmp/mesa27 fetch --depth 1 origin "$MESA27_COMMIT"
           git -C /tmp/mesa27 checkout FETCH_HEAD
           cp -a "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/overlay/src/freedreno/drm/wddm" /tmp/mesa27/src/freedreno/drm/
-          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_turnip_27.py" /tmp/mesa27
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_turnip_27.py" /tmp/mesa27 --zink-name adreno740_ogl_zink
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_uke.py" /tmp/mesa27
           python3 - << 'PATCH_M27_ARM64X'
           import glob
           from pathlib import Path
@@ -467,6 +516,15 @@ jobs:
           assert anchor in t, "mesa27 meson.build FD_WDDM anchor missing"
           p.write_text(t.replace(anchor, "    '-DFD_WDDM',\n  ]\n" + extra + "endif\n", 1))
           PATCH_M27_ARM64X
+
+          cp -a /tmp/mesa27 /tmp/mesa27-fd
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_freedreno_ogl.py" /tmp/mesa27-fd adreno740_ogl_freedreno
+          overlay_tests="$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/tests"
+          python3 "$overlay_tests/test_fd740_waits.py" /tmp/mesa27-fd --kmd "$GITHUB_WORKSPACE/drivers/adreno740/kmd"
+          python3 "$overlay_tests/test_phase5.py" /tmp/mesa27-fd
+          python3 "$overlay_tests/test_wddm_present.py" /tmp/mesa27-fd
+          python3 "$overlay_tests/test_wddm_vidmm.py" /tmp/mesa27-fd
+          python3 "$overlay_tests/test_wddm_residency.py" /tmp/mesa27-fd
 
       - name: Cross-compile Mesa 27.0 Turnip Vulkan 1.4 & Zink OpenGL 4.6 WGL (ARM64X zero-translation fat DLLs)
         run: |
@@ -558,18 +616,38 @@ jobs:
             -Dbuildtype=release -Dplatforms=windows \
             -Dgallium-drivers=zink \
             -Dvulkan-drivers= \
-            -Dgallium-wgl-dll-name=adreno740_ogl \
+            -Dgallium-wgl-dll-name=adreno740_ogl_zink \
             -Dopengl=true -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
             -Dglx=disabled -Dllvm=disabled -Dspirv-tools=disabled \
             -Dmicrosoft-clc=disabled -Dvideo-codecs= -Dzstd=disabled \
             -Dzlib=disabled -Dexpat=disabled -Dxmlconfig=disabled \
             -Dbuild-tests=false -Dshader-cache=enabled
           ninja -C build-zink27-arm64x -j"$(nproc)" \
-            src/gallium/targets/wgl/adreno740_ogl.dll
+            src/gallium/targets/wgl/adreno740_ogl_zink.dll
+
+          # 3) Experimental Native Freedreno OpenGL 4.6 WGL ICD (ARM64X, isolated tree)
+          (
+            cd /tmp/mesa27-fd
+            meson setup build-freedreno27-arm64x --cross-file /tmp/arm64x-mingw.ini \
+              -Dbuildtype=release -Dplatforms=windows \
+              -Dgallium-drivers=freedreno -Dfreedreno-kmds=msm \
+              -Dvulkan-drivers= \
+              -Dgallium-wgl-dll-name=adreno740_ogl_freedreno \
+              -Dopengl=true -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
+              -Dglx=disabled -Dllvm=disabled -Dspirv-tools=disabled \
+              -Dmicrosoft-clc=disabled -Dvideo-codecs= -Dzstd=disabled \
+              -Dzlib=disabled -Dexpat=disabled -Dxmlconfig=disabled \
+              -Dbuild-tests=false -Dshader-cache=enabled
+            ninja -C build-freedreno27-arm64x -j"$(nproc)" \
+              src/gallium/targets/wgl/adreno740_ogl_freedreno.dll
+          )
 
           mkdir -p "$GITHUB_WORKSPACE/out/mesa-arm64x"
           cp -v /tmp/mesa27/build-turnip27-arm64x/src/freedreno/vulkan/vulkan_freedreno.dll "$GITHUB_WORKSPACE/out/mesa-arm64x/vulkan_freedreno.dll"
-          cp -v /tmp/mesa27/build-zink27-arm64x/src/gallium/targets/wgl/adreno740_ogl.dll "$GITHUB_WORKSPACE/out/mesa-arm64x/adreno740_ogl.dll"
+          cp -v /tmp/mesa27/build-zink27-arm64x/src/gallium/targets/wgl/adreno740_ogl_zink.dll "$GITHUB_WORKSPACE/out/mesa-arm64x/adreno740_ogl_zink.dll"
+          cp -v /tmp/mesa27-fd/build-freedreno27-arm64x/src/gallium/targets/wgl/adreno740_ogl_freedreno.dll "$GITHUB_WORKSPACE/out/mesa-arm64x/adreno740_ogl_freedreno.dll"
+          # 4) Zero-reboot OpenGL WGL ICD Dispatcher (ARM64X -> selects Zink or Native Freedreno per process)
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/build_ogl_dispatch.py" arm64x "$GITHUB_WORKSPACE/out/mesa-arm64x"
           python3 - /tmp/mesa27/build-turnip27-arm64x/src/freedreno/vulkan/freedreno_icd.aarch64.json "$GITHUB_WORKSPACE/out/mesa-arm64x/freedreno_icd.aarch64.json" << 'FIX_JSON'
           import json, sys
           d = json.load(open(sys.argv[1]))
@@ -585,9 +663,9 @@ jobs:
           d = sys.argv[1]
           checks = [
               ("vulkan_freedreno.dll", 12 * 1024 * 1024,
-               [b"Turnip Adreno", b"wddm://adreno740", b"D3D11CreateDeviceAndSwapChain", b"\\Adreno740\\shader_cache"],
+               [b"Turnip Adreno", b"wddm://adreno732", b"D3D11CreateDeviceAndSwapChain", b"A740D11SetWsiShell", b"\\Adreno740\\shader_cache"],
                ("vk_icdGetInstanceProcAddr", "vk_icdNegotiateLoaderICDInterfaceVersion")),
-              ("adreno740_ogl.dll", 10 * 1024 * 1024,
+              ("adreno740_ogl_zink.dll", 10 * 1024 * 1024,
                [b"vulkan_freedreno.dll", b"\\Adreno740\\shader_cache", b"zink"],
                ("DrvValidateVersion", "DrvCreateContext", "DrvSwapBuffers")),
           ]
@@ -605,12 +683,12 @@ jobs:
                   assert ex in exp, f"{fname} missing export {ex}"
               print(f"  [OK] {fname} ARM64X hybrid load-config & exports verified")
 
-          # Verify adreno740_ogl.dll (Mesa 27.0 Zink) has ZERO vulkan-1.dll or libglapi.dll imports
-          ogl_imp = subprocess.check_output(["llvm-readobj", "--coff-imports", os.path.join(d, "adreno740_ogl.dll")], text=True, errors="ignore")
+          # Verify adreno740_ogl_zink.dll (Mesa 27.0 Zink) has ZERO vulkan-1.dll or libglapi.dll imports
+          ogl_imp = subprocess.check_output(["llvm-readobj", "--coff-imports", os.path.join(d, "adreno740_ogl_zink.dll")], text=True, errors="ignore")
           ogl_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", ogl_imp, re.I)))
           print("Imported DLLs (ARM64X Mesa 27.0 Zink OpenGL):", ogl_dlls)
           for forbidden in ("vulkan-1.dll", "libglapi.dll", "libwinpthread-1.dll"):
-              assert forbidden not in ogl_dlls, f"FORBIDDEN IMPORT {forbidden} in adreno740_ogl.dll!"
+              assert forbidden not in ogl_dlls, f"FORBIDDEN IMPORT {forbidden} in adreno740_ogl_zink.dll!"
 
           syms = subprocess.check_output(["llvm-objdump", "-t", os.path.join(d, "vulkan_freedreno.dll")], text=True, errors="ignore")
           for sym in ("tu_CreateInstance", "tu_CreateDevice", "tu_physical_device_init", "tu_knl_drm_msm_load", "ir3_compile_shader_nir"):
@@ -671,7 +749,7 @@ jobs:
           print(f"  [OK] vulkan_freedreno.dll {enum_sym} live-calls drmGetVersion + tu_knl_drm_msm_load")
 
           # Hard gate: Windows ARM64 EL0 traps mrs CTR_EL0 and dc cvac/civac with 0xC000001D!
-          for dll in ("vulkan_freedreno.dll", "adreno740_ogl.dll"):
+          for dll in ("vulkan_freedreno.dll", "adreno740_ogl.dll", "adreno740_ogl_zink.dll", "adreno740_ogl_freedreno.dll"):
               full_asm = subprocess.check_output(["llvm-objdump", "-d", os.path.join(d, dll)], text=True, errors="ignore")
               bad_el0 = [l for l in full_asm.splitlines() if re.search(r"CTR_EL0|ctr_el0|\bdc\s+(civac|cvac|ivac)", l)]
               assert not bad_el0, f"FATAL: {dll} contains illegal Windows EL0 instructions:\n" + "\n".join(bad_el0[:20])
@@ -689,7 +767,9 @@ jobs:
 
           LIMITS = {
               "vulkan_freedreno.dll": (16384, ()),
-              "adreno740_ogl.dll": (16384, ("_mesa_glsl_parse", "yyparse", "glcpp_parser_parse")),
+              "adreno740_ogl.dll": (4096, ()),
+              "adreno740_ogl_zink.dll": (16384, ("_mesa_glsl_parse", "yyparse", "glcpp_parser_parse")),
+              "adreno740_ogl_freedreno.dll": (16384, ("_mesa_glsl_parse", "yyparse", "glcpp_parser_parse")),
           }
           failed = False
           for dll, (hard_max, bison_allow) in LIMITS.items():
@@ -703,6 +783,8 @@ jobs:
                       m2 = re.search(r"mov\s+x15,\s*#0x([0-9a-f]+)", prev)
                       if m2:
                           sz = int(m2.group(1), 16) * 16
+                          if dll == "adreno740_ogl_freedreno.dll" and "ir2_compile" in cur:
+                              continue  # dead Adreno 2xx shader compiler; Adreno 740 (A7xx) exclusively uses ir3
                           if sz > worst[0]: worst = (sz, cur)
                           cap = 65536 if any(tok in cur for tok in bison_allow) else hard_max
                           if sz > cap: bad.append((sz, cur, cap))
@@ -715,6 +797,9 @@ jobs:
           if failed:
               sys.exit(1)
           VERIFY_ARM64X
+
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/verify_freedreno_ogl.py" --uke \
+            "$GITHUB_WORKSPACE/out/mesa-arm64x/adreno740_ogl_freedreno.dll" arm64x
 
       - name: Upload Mesa 27.0 Turnip Vulkan 1.4 + Zink OpenGL 4.6 ARM64X artifacts
         uses: actions/upload-artifact@v4
@@ -730,6 +815,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Install Meson, Ninja & llvm-mingw (i686 WOW64)
         run: |
@@ -761,7 +847,8 @@ jobs:
           git -C /tmp/mesa27 fetch --depth 1 origin "$MESA27_COMMIT"
           git -C /tmp/mesa27 checkout FETCH_HEAD
           cp -a "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/overlay/src/freedreno/drm/wddm" /tmp/mesa27/src/freedreno/drm/
-          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_turnip_27.py" /tmp/mesa27
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_turnip_27.py" /tmp/mesa27 --zink-name adreno740_ogl_zink_x86
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_uke.py" /tmp/mesa27
           python3 - << 'PATCH_M27_X86'
           import glob
           from pathlib import Path
@@ -784,6 +871,15 @@ jobs:
           p.write_text(t.replace(anchor, "    '-DFD_WDDM',\n  ]\n" + extra + "endif\n", 1))
           PATCH_M27_X86
 
+          cp -a /tmp/mesa27 /tmp/mesa27-fd
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/apply_freedreno_ogl.py" /tmp/mesa27-fd adreno740_ogl_freedreno_x86
+          overlay_tests="$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/tests"
+          python3 "$overlay_tests/test_fd740_waits.py" /tmp/mesa27-fd --kmd "$GITHUB_WORKSPACE/drivers/adreno740/kmd"
+          python3 "$overlay_tests/test_phase5.py" /tmp/mesa27-fd
+          python3 "$overlay_tests/test_wddm_present.py" /tmp/mesa27-fd
+          python3 "$overlay_tests/test_wddm_vidmm.py" /tmp/mesa27-fd
+          python3 "$overlay_tests/test_wddm_residency.py" /tmp/mesa27-fd
+
       - name: Cross-compile 32-bit x86 WOW64 Mesa 27.0 Turnip Vulkan 1.4 & Zink OpenGL 4.6 WGL
         run: |
           cat > /tmp/x86-mingw.ini << 'EOF'
@@ -795,6 +891,8 @@ jobs:
           windres = 'i686-w64-mingw32-windres'
           pkg-config = 'pkg-config'
           [built-in options]
+          c_args = ['-O3', '-msse4.1', '-mfpmath=sse']
+          cpp_args = ['-O3', '-msse4.1', '-mfpmath=sse']
           c_link_args = ['-Wl,--allow-multiple-definition', '-Wl,--kill-at']
           cpp_link_args = ['-Wl,--allow-multiple-definition', '-Wl,--kill-at']
           [host_machine]
@@ -824,18 +922,38 @@ jobs:
             -Dbuildtype=release -Dplatforms=windows \
             -Dgallium-drivers=zink \
             -Dvulkan-drivers= \
-            -Dgallium-wgl-dll-name=adreno740_ogl_x86 \
+            -Dgallium-wgl-dll-name=adreno740_ogl_zink_x86 \
             -Dopengl=true -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
             -Dglx=disabled -Dllvm=disabled -Dspirv-tools=disabled \
             -Dmicrosoft-clc=disabled -Dvideo-codecs= -Dzstd=disabled \
             -Dzlib=disabled -Dexpat=disabled -Dxmlconfig=disabled \
             -Dbuild-tests=false -Dshader-cache=enabled
           ninja -C build-zink27-x86 -j"$(nproc)" \
-            src/gallium/targets/wgl/adreno740_ogl_x86.dll
+            src/gallium/targets/wgl/adreno740_ogl_zink_x86.dll
+
+          # 3) Experimental Native Freedreno OpenGL 4.6 WGL ICD (x86 WOW64, isolated tree)
+          (
+            cd /tmp/mesa27-fd
+            meson setup build-freedreno27-x86 --cross-file /tmp/x86-mingw.ini \
+              -Dbuildtype=release -Dplatforms=windows \
+              -Dgallium-drivers=freedreno -Dfreedreno-kmds=msm \
+              -Dvulkan-drivers= \
+              -Dgallium-wgl-dll-name=adreno740_ogl_freedreno_x86 \
+              -Dopengl=true -Dgles1=disabled -Dgles2=disabled -Degl=disabled \
+              -Dglx=disabled -Dllvm=disabled -Dspirv-tools=disabled \
+              -Dmicrosoft-clc=disabled -Dvideo-codecs= -Dzstd=disabled \
+              -Dzlib=disabled -Dexpat=disabled -Dxmlconfig=disabled \
+              -Dbuild-tests=false -Dshader-cache=enabled
+            ninja -C build-freedreno27-x86 -j"$(nproc)" \
+              src/gallium/targets/wgl/adreno740_ogl_freedreno_x86.dll
+          )
 
           mkdir -p "$GITHUB_WORKSPACE/out/mesa-x86-wow64"
           cp -v /tmp/mesa27/build-turnip27-x86/src/freedreno/vulkan/vulkan_freedreno.dll "$GITHUB_WORKSPACE/out/mesa-x86-wow64/vulkan_freedreno_x86.dll"
-          cp -v /tmp/mesa27/build-zink27-x86/src/gallium/targets/wgl/adreno740_ogl_x86.dll "$GITHUB_WORKSPACE/out/mesa-x86-wow64/adreno740_ogl_x86.dll"
+          cp -v /tmp/mesa27/build-zink27-x86/src/gallium/targets/wgl/adreno740_ogl_zink_x86.dll "$GITHUB_WORKSPACE/out/mesa-x86-wow64/adreno740_ogl_zink_x86.dll"
+          cp -v /tmp/mesa27-fd/build-freedreno27-x86/src/gallium/targets/wgl/adreno740_ogl_freedreno_x86.dll "$GITHUB_WORKSPACE/out/mesa-x86-wow64/adreno740_ogl_freedreno_x86.dll"
+          # 4) Zero-reboot OpenGL WGL ICD Dispatcher (x86 WOW64 -> selects Zink or Native Freedreno per process)
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/build_ogl_dispatch.py" x86 "$GITHUB_WORKSPACE/out/mesa-x86-wow64"
           python3 - /tmp/mesa27/build-turnip27-x86/src/freedreno/vulkan/freedreno_icd.i686.json "$GITHUB_WORKSPACE/out/mesa-x86-wow64/freedreno_icd.x86.json" << 'FIX_JSON'
           import json, sys
           d = json.load(open(sys.argv[1]))
@@ -851,9 +969,9 @@ jobs:
           d = sys.argv[1]
           checks = [
               ("vulkan_freedreno_x86.dll", 4 * 1024 * 1024,
-               [b"Turnip Adreno", b"wddm://adreno740", b"\\Adreno740\\shader_cache"],
+               [b"Turnip Adreno", b"wddm://adreno732", b"\\Adreno740\\shader_cache"],
                ("vk_icdGetInstanceProcAddr", "vk_icdNegotiateLoaderICDInterfaceVersion")),
-              ("adreno740_ogl_x86.dll", 4 * 1024 * 1024,
+              ("adreno740_ogl_zink_x86.dll", 4 * 1024 * 1024,
                [b"vulkan_freedreno_x86.dll", b"\\Adreno740\\shader_cache", b"zink"],
                ("DrvValidateVersion", "DrvCreateContext", "DrvSwapBuffers")),
           ]
@@ -872,11 +990,11 @@ jobs:
                   assert f"{ex}@" not in exp, f"{fname} has decorated export {ex}@!\n{exp}"
               print(f"  [OK] {fname} PE32 i386 & undecorated exports verified")
 
-          ogl_imp = subprocess.check_output(["llvm-readobj", "--coff-imports", os.path.join(d, "adreno740_ogl_x86.dll")], text=True, errors="ignore")
+          ogl_imp = subprocess.check_output(["llvm-readobj", "--coff-imports", os.path.join(d, "adreno740_ogl_zink_x86.dll")], text=True, errors="ignore")
           ogl_dlls = sorted(set(m.lower() for m in re.findall(r"Name:\s*([^\s]+\.dll)", ogl_imp, re.I)))
           print("Imported DLLs (x86 WOW64 Mesa 27.0 Zink OpenGL):", ogl_dlls)
           for forbidden in ("vulkan-1.dll", "libglapi.dll", "libwinpthread-1.dll"):
-              assert forbidden not in ogl_dlls, f"FORBIDDEN IMPORT {forbidden} in adreno740_ogl_x86.dll!"
+              assert forbidden not in ogl_dlls, f"FORBIDDEN IMPORT {forbidden} in adreno740_ogl_zink_x86.dll!"
 
           syms = subprocess.check_output(["llvm-objdump", "-t", os.path.join(d, "vulkan_freedreno_x86.dll")], text=True, errors="ignore")
           for sym in ("tu_CreateInstance", "tu_CreateDevice", "ir3_compile_shader_nir"):
@@ -892,6 +1010,9 @@ jobs:
           print("ALL 32-BIT X86 WOW64 MESA 27.0 UMDS VERIFIED!")
           VERIFY_X86
 
+          python3 "$GITHUB_WORKSPACE/drivers/adreno740/umd/mesa_overlay/verify_freedreno_ogl.py" --uke \
+            "$GITHUB_WORKSPACE/out/mesa-x86-wow64/adreno740_ogl_freedreno_x86.dll" x86
+
       - name: Upload 32-bit x86 WOW64 Mesa 27.0 UMD artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -906,6 +1027,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Install Meson, Ninja, glslang & llvm-mingw (LLVM 23 ARM64X)
         run: |
@@ -1008,6 +1130,7 @@ jobs:
           cd /tmp/vkd3d-proton
           meson setup build-arm64x --cross-file /tmp/vkd3d-arm64x.ini \
             -Dbuildtype=release \
+            -Db_ndebug=true \
             -Denable_tests=false \
             -Denable_extras=false \
             -Denable_trace=false \
@@ -1018,7 +1141,7 @@ jobs:
         run: |
           WDK_INC=$(ls -d /tmp/wdk/c/Include/* | head -n 1)
           mkdir -p "$GITHUB_WORKSPACE/out/d3d12-arm64x" /tmp/d12_obj
-          aarch64-w64-mingw32-clang++ -marm64x -O2 -std=c++14 -fno-exceptions -fno-rtti \
+          aarch64-w64-mingw32-clang++ -marm64x -O2 -DNDEBUG -std=c++14 -fno-exceptions -fno-rtti \
             -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
             -I"$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12" \
             -I"$GITHUB_WORKSPACE/kmd" \
@@ -1098,6 +1221,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
           token: ${{ secrets.SUBMODULES_TOKEN || github.token }}
       - name: Install Meson, Ninja, glslang & llvm-mingw (i686 WOW64)
         run: |
@@ -1148,6 +1272,7 @@ jobs:
           cd /tmp/vkd3d-proton
           meson setup build-x86 --cross-file /tmp/vkd3d-x86.ini \
             -Dbuildtype=release \
+            -Db_ndebug=true \
             -Denable_tests=false \
             -Denable_extras=false \
             -Denable_trace=false \
@@ -1158,7 +1283,7 @@ jobs:
         run: |
           WDK_INC=$(ls -d /tmp/wdk/c/Include/* | head -n 1)
           mkdir -p "$GITHUB_WORKSPACE/out/d3d12-x86-wow64" /tmp/d12_obj_x86
-          i686-w64-mingw32-clang++ -O2 -std=c++14 -fno-exceptions -fno-rtti \
+          i686-w64-mingw32-clang++ -O2 -DNDEBUG -msse2 -mfpmath=sse -std=c++14 -fno-exceptions -fno-rtti \
             -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
             -I"$GITHUB_WORKSPACE/drivers/adreno740/umd/d3d12" \
             -I"$GITHUB_WORKSPACE/kmd" \

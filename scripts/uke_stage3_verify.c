@@ -24,6 +24,8 @@ __declspec(dllimport) HANDLE  CreateEventW(LPVOID sa, BOOL manual, BOOL init, LP
 __declspec(dllimport) DWORD   WaitForSingleObject(HANDLE h, DWORD ms);
 __declspec(dllimport) void    ExitProcess(uint32_t code);
 
+__declspec(dllimport) HMODULE GetModuleHandleW(const uint16_t *name);
+
 static HANDLE g_File = (HANDLE)(uintptr_t)-1;
 static HANDLE g_Stdout = (HANDLE)(uintptr_t)-1;
 
@@ -65,6 +67,9 @@ static void zero_mem(void *p, size_t n) {
     uint8_t *b = (uint8_t *)p;
     for (size_t i = 0; i < n; i++) b[i] = 0;
 }
+
+enum { VK_FAILED = 1, GL_FAILED = 2, DX11_FAILED = 4, DX12_FAILED = 8 };
+static unsigned failures = VK_FAILED | GL_FAILED | DX11_FAILED | DX12_FAILED;
 
 static void test_vulkan(void) {
     HMODULE hVk = LoadLibraryW(L"vulkan-1.dll");
@@ -112,7 +117,7 @@ static void test_vulkan(void) {
     puts_raw(" cnt="); put_u32(cnt);
     puts_raw("\r\n");
 
-    for (uint32_t i = 0; i < cnt && i < 8; i++) {
+    for (uint32_t i = 0; er == 0 && i < cnt && i < 8; i++) {
         uint8_t props[1024];
         zero_mem(props, sizeof(props));
         if (fnGP) fnGP(pdevs[i], props);
@@ -144,7 +149,10 @@ static void test_vulkan(void) {
             LPVOID vkDev = 0;
             int32_t dr = fnCD(pdevs[i], dci, 0, &vkDev);
             puts_raw(" createDev="); put_hex32((uint32_t)dr);
-            if (dr == 0 && vkDev && fnDD) fnDD(vkDev, 0);
+            if (dr == 0 && vkDev && fnDD) {
+                if (venId == 0x5143U && devId == 0x43030B00U) failures &= ~VK_FAILED;
+                fnDD(vkDev, 0);
+            }
         }
         puts_raw("\r\n");
     }
@@ -198,6 +206,8 @@ static void test_opengl(void) {
     typedef void (*PFN_glClearColor)(float, float, float, float);
     typedef void (*PFN_glClear)(uint32_t);
     typedef void (*PFN_glFinish)(void);
+    typedef void (*PFN_glReadPixels)(int, int, int, int, uint32_t, uint32_t, void *);
+    typedef uint32_t (*PFN_glGetError)(void);
 
     PFN_RegClass fnRC = (PFN_RegClass)GetProcAddress(hUser, "RegisterClassW");
     PFN_CreateWin fnCW = (PFN_CreateWin)GetProcAddress(hUser, "CreateWindowExW");
@@ -213,14 +223,17 @@ static void test_opengl(void) {
     PFN_glClearColor fnGCC = (PFN_glClearColor)GetProcAddress(hGl, "glClearColor");
     PFN_glClear fnGC = (PFN_glClear)GetProcAddress(hGl, "glClear");
     PFN_glFinish fnGF = (PFN_glFinish)GetProcAddress(hGl, "glFinish");
+    PFN_glReadPixels readPixels = (PFN_glReadPixels)GetProcAddress(hGl, "glReadPixels");
+    PFN_glGetError getError = (PFN_glGetError)GetProcAddress(hGl, "glGetError");
 
     WNDCLASSW wc;
     zero_mem(&wc, sizeof(wc));
+    wc.style = 0x0020U; /* CS_OWNDC */
     wc.lpfnWndProc = fnDefProc;
     wc.lpszClassName = L"UkeGlTestCls";
     if (fnRC) fnRC(&wc);
 
-    HWND hwnd = fnCW ? fnCW(0, L"UkeGlTestCls", L"UkeGl", 0x00CF0000U, 0, 0, 64, 64, 0, 0, 0, 0) : 0;
+    HWND hwnd = fnCW ? fnCW(0, L"UkeGlTestCls", L"UkeGl", 0x80000000U, 0, 0, 64, 64, 0, 0, 0, 0) : 0;
     HDC hdc = (hwnd && fnGD) ? fnGD(hwnd) : 0;
     PFD pfd;
     zero_mem(&pfd, sizeof(pfd));
@@ -243,11 +256,17 @@ static void test_opengl(void) {
         puts_raw("\r\n  GL_VENDOR="); puts_raw(ven ? ven : "(null)");
         puts_raw("\r\n  GL_RENDERER="); puts_raw(ren ? ren : "(null)");
         puts_raw("\r\n  GL_VERSION="); puts_raw(ver ? ver : "(null)");
-        if (fnGCC && fnGC && fnGF) {
-            fnGCC(0.1f, 0.2f, 0.3f, 1.0f);
+        if (fnGCC && fnGC && fnGF && readPixels && getError) {
+            uint8_t rgba[4] = {0};
+            fnGCC(1.0f, 0.0f, 0.0f, 1.0f);
             fnGC(0x4000U);
             fnGF();
-            puts_raw(" clear+finish=OK");
+            readPixels(0, 0, 1, 1, 0x1908U, 0x1401U, rgba); /* GL_RGBA, GL_UNSIGNED_BYTE */
+            BOOL ok = getError() == 0 && rgba[0] == 255 && rgba[1] == 0 && rgba[2] == 0;
+            if (ok && ven && ren && ver && GetModuleHandleW(L"adreno740_ogl.dll") &&
+                (GetModuleHandleW(L"adreno740_ogl_zink.dll") ||
+                 GetModuleHandleW(L"adreno740_ogl_freedreno.dll"))) failures &= ~GL_FAILED;
+            puts_raw(ok ? " clear+readback=OK" : " clear+readback=FAIL");
         }
     }
     puts_raw("\r\n");
@@ -297,6 +316,7 @@ static void test_dxgi_and_d3d(void) {
                 void **vtCtx = *(void ***)ctx;
                 typedef void (*PFN_Flush)(void *);
                 ((PFN_Flush)vtCtx[111])(ctx);
+                if (GetModuleHandleW(L"adreno740_d3d11umd.dll")) failures &= ~DX11_FAILED;
                 puts_raw(" flush=OK");
                 ((PFN_Release)(*(void ***)ctx)[2])(ctx);
                 ((PFN_Release)(*(void ***)dev)[2])(dev);
@@ -314,10 +334,6 @@ static void test_dxgi_and_d3d(void) {
             0xf1,0x19,0x98,0x18, 0xb6,0x1d, 0x57,0x4b,
             0xbe,0x54, 0x18,0x21, 0x33,0x9b, 0x85,0xf7
         };
-        static const uint8_t iid_q[16] = {
-            0x0c,0xc8,0x70,0x0e, 0x73,0xf2, 0xe2,0x42,
-            0xbe,0xf7, 0x95,0x3c, 0xc3,0x90, 0x20,0x3d
-        }; /* Oops, IID_ID3D12CommandQueue: {0ec870a6-5d7e-4c22-8cfc-5baae07616ed} */
         static const uint8_t iid_cq[16] = {
             0xa6,0x70,0xc8,0x0e, 0x7e,0x5d, 0x22,0x4c,
             0x8c,0xfc, 0x5b,0xaa, 0xe0,0x76, 0x16,0xed
@@ -335,6 +351,7 @@ static void test_dxgi_and_d3d(void) {
                 void *cq = 0;
                 HRESULT hrq = ((PFN_CreateCQ)vt[8])(d12, &qd, iid_cq, &cq);
                 puts_raw(" createCQ="); put_hex32(hrq);
+                if (hrq == 0 && cq && GetModuleHandleW(L"adreno740_d3d12umd.dll")) failures &= ~DX12_FAILED;
                 if (cq) ((PFN_Release)(*(void ***)cq)[2])(cq);
                 ((PFN_Release)vt[2])(d12);
             }
@@ -350,7 +367,8 @@ void mainCRTStartup(void) {
     test_vulkan();
     test_opengl();
     test_dxgi_and_d3d();
+    puts_raw("FAILURE_MASK="); put_hex32(failures); puts_raw("\r\n");
     puts_raw("STAGE3_DONE\r\n");
     if (g_File != (HANDLE)(uintptr_t)-1) CloseHandle(g_File);
-    ExitProcess(0);
+    ExitProcess(failures);
 }

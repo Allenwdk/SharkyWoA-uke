@@ -14,7 +14,7 @@
  *      and exports DXVK_SHADER_CACHE_PATH via BOTH Win32 & UCRT getenv().
  *   3. a740_d11_retrieve_sub_object(D3D11_1DDI_VIDEO_FUNCTIONS) fills EVERY SINGLE
  *      pointer in WDK D3D11_1DDI_VIDEODEVICEFUNCS with ZERO NULL entries!
- *   4. All 7 SM8550 Iris v3 video decode profiles & NV12/P010 gating pass live DDI calls.
+ *   4. SM7675 and SM8550 Iris v3 video decode profiles & NV12/P010 gating pass live DDI calls.
  *   5. Video Decoder & Video Processor DDI lifecycle (CalcSize/Create/Caps/Begin/End/Destroy)
  *      executes cleanly without crashing when no hardware QcomIris/DXVK device is attached.
  */
@@ -28,6 +28,7 @@
 #include "a740_d11_common.h"
 #include "a740_vk_bootstrap.h"
 #include "a740_dxvk.h"
+#include "win_iris_ioctl.h"
 
 #define CHECK(cond) do { \
     if (!(cond)) { \
@@ -52,13 +53,20 @@ HRESULT APIENTRY tritonGetSupportedVersions(
 {
     (void)hAdapter;
     g_mock_get_versions_calls++;
-    static const UINT64 kVers[] = { D3D11_0_DDI_SUPPORTED, D3D11_1_DDI_SUPPORTED };
+    static const UINT64 kVers[] = {
+        D3D11_0_DDI_SUPPORTED,
+        D3D11_1_DDI_SUPPORTED,
+        D3DWDDM1_3_DDI_SUPPORTED,
+        D3DWDDM2_0_DDI_SUPPORTED,
+        D3DWDDM2_1_DDI_SUPPORTED,
+    };
+    const UINT32 kNumVers = (UINT32)(sizeof(kVers) / sizeof(kVers[0]));
     if (!puEntries) return E_INVALIDARG;
     if (!pSupportedDDIInterfaceVersions) {
-        *puEntries = 2u;
+        *puEntries = kNumVers;
         return S_OK;
     }
-    UINT32 n = *puEntries < 2u ? *puEntries : 2u;
+    UINT32 n = *puEntries < kNumVers ? *puEntries : kNumVers;
     for (UINT32 i = 0; i < n; i++)
         pSupportedDDIInterfaceVersions[i] = kVers[i];
     *puEntries = n;
@@ -93,6 +101,59 @@ HRESULT DXVK_ReadBufferBytes(
 {
     (void)device; (void)ctx; (void)res; (void)offset; (void)size; (void)dst;
     return E_NOTIMPL;
+}
+
+HRESULT DXVK_ImportVideoBuffer(
+    ID3D11Device1 *device, VkBuffer vkBuf, uint64_t size, void **ppDxvkBuf)
+{
+    (void)device; (void)vkBuf; (void)size;
+    if (ppDxvkBuf) *ppDxvkBuf = nullptr;
+    return E_NOTIMPL;
+}
+
+void DXVK_ReleaseVideoBuffer(void *pDxvkBuf) { (void)pDxvkBuf; }
+
+HRESULT DXVK_CopyVideoBufferToTexture2D(
+    ID3D11DeviceContext1 *ctx, ID3D11Resource *dstRes,
+    UINT mipSlice, UINT arraySlice,
+    void *pSrcDxvkBuf, uint32_t srcStride, uint32_t srcHeight,
+    uint32_t dstWidth, uint32_t dstHeight,
+    uint64_t *outSeqNum)
+{
+    (void)ctx; (void)dstRes; (void)mipSlice; (void)arraySlice;
+    (void)pSrcDxvkBuf; (void)srcStride; (void)srcHeight; (void)dstWidth; (void)dstHeight;
+    if (outSeqNum) *outSeqNum = 0u;
+    return E_NOTIMPL;
+}
+
+BOOL DXVK_IsVideoBufferInUse(
+    ID3D11DeviceContext1 *ctx, void *pDxvkBuf, uint64_t seqNum)
+{
+    (void)ctx; (void)pDxvkBuf; (void)seqNum;
+    return FALSE;
+}
+
+void DXVK_WaitVideoBuffer(
+    ID3D11DeviceContext1 *ctx, void *pDxvkBuf, uint64_t seqNum)
+{
+    (void)ctx; (void)pDxvkBuf; (void)seqNum;
+}
+
+HRESULT DXVK_IDXGIVkInteropDevice1_FlushRenderingCommands(ID3D11Device1 *device)
+{
+    (void)device;
+    return S_OK;
+}
+
+HRESULT a740_sync_gpu_done(A740D11Device *device)
+{
+    (void)device;
+    return S_OK;
+}
+
+void tritonSetError_impl(PTRITON_DEVICE pD, HRESULT hr, const char *function)
+{
+    (void)pD; (void)hr; (void)function;
 }
 
 } /* extern "C" */
@@ -168,6 +229,14 @@ static void test_adapter_and_shader_cache_env(void) {
           vers[3] == D3DWDDM2_0_DDI_SUPPORTED &&
           vers[4] == D3DWDDM2_1_DDI_SUPPORTED);
 
+    CHECK(g_mock_get_versions_calls == 2u);
+    D3D10_2DDIARG_GETCAPS caps = {};
+    UINT data = 1u;
+    caps.pData = &data;
+    caps.DataSize = sizeof(data);
+    CHECK(SUCCEEDED(af.pfnGetCaps(oa.hAdapter, &caps)));
+    CHECK(g_mock_get_caps_calls == 1u && data == 0u);
+
     D3D10DDIARG_CALCPRIVATEDEVICESIZE cds;
     memset(&cds, 0, sizeof(cds));
     CHECK(af.pfnCalcPrivateDeviceSize(oa.hAdapter, &cds) == sizeof(A740D11Device));
@@ -238,15 +307,25 @@ static void test_video_subobject_and_ddi_state_machine(void) {
     printf("[OK] Video DDI tables: 11.1=%zu/%zu, WDDM2.0=%zu/%zu, WDDM2.1=%zu/%zu non-NULL entries verified!\n",
            num_slots, num_slots, num_slots20, num_slots20, num_slots21, num_slots21);
 
-    /* Default profile count is 0 (opt-in Iris DXVA via ADRENO_D3D11_VIDEO_ENABLE_IRIS_DECODE=1)
-     * so Media Foundation uses SW H.264 decode + DXVK GPU VideoProcessor cleanly.
-     * Enumerate ALL 7 hardware decode profiles directly via index 0..6 & verify NV12/P010 gating. */
+    /* Supply the same codec mask that IOCTL_IRIS_GET_INFO caches on
+     * SM7675. A CI runner has no physical Iris device. */
+    dev.iris_codec_mask = WIN_IRIS_CODEC_MASK_ALL & ~(1u << A740_IRIS_CODEC_AV1);
     UINT profile_count = 99;
     vf.pfnGetVideoDecoderProfileCount(hDev, &profile_count);
-    CHECK(profile_count == 0u);
+    CHECK(profile_count == 6u);
+    GUID av1;
+    memcpy(&av1, &kA740ProfileAv1VldProfile0, sizeof(av1));
+    BOOL av1_supported = TRUE;
+    vf.pfnCheckVideoDecoderFormat(hDev, &av1, DXGI_FORMAT_NV12, &av1_supported);
+    CHECK(!av1_supported);
+
+    /* Keep all upstream profiles and format checks with AV1-capable firmware. */
+    dev.iris_codec_mask = WIN_IRIS_CODEC_MASK_ALL;
+    vf.pfnGetVideoDecoderProfileCount(hDev, &profile_count);
+    CHECK(profile_count == A740_VIDEO_PROFILE_COUNT);
 
     UINT p010_profiles = 0;
-    for (UINT i = 0; i < A740_VIDEO_PROFILE_COUNT; i++) {
+    for (UINT i = 0; i < profile_count; i++) {
         GUID g;
         memset(&g, 0, sizeof(g));
         vf.pfnGetVideoDecoderProfile(hDev, i, &g);
@@ -274,10 +353,14 @@ static void test_video_subobject_and_ddi_state_machine(void) {
         D3D11_1DDI_VIDEO_DECODER_CONFIG cfg;
         memset(&cfg, 0, sizeof(cfg));
         vf.pfnGetVideoDecoderConfig(hDev, &dec_desc, 0u, &cfg);
-        CHECK(cfg.ConfigBitstreamRaw == 2u);
+        uint32_t codec = 0xFFFFFFFFu;
+        bool allow10 = false;
+        CHECK(a740_d11_video_profile_to_codec(&g, &codec, &allow10));
+        UINT exp_raw = (codec == A740_IRIS_CODEC_VP9 || codec == A740_IRIS_CODEC_AV1) ? 1u : 2u;
+        CHECK(cfg.ConfigBitstreamRaw == exp_raw);
         CHECK(memcmp(&cfg.guidConfigBitstreamEncryption, &kA740DxvaNoEncrypt, sizeof(GUID)) == 0);
     }
-    /* HEVC Main10 + VP9 Profile 2 + AV1 Profile 0 = 3 profiles supporting 10-bit P010 */
+    /* HEVC Main10 + VP9 Profile 2 + AV1 Profile 0 = 3 default profiles supporting 10-bit P010 */
     CHECK(p010_profiles == 3u);
 
     /* Decoder & OutputView lifecycle:
@@ -339,6 +422,27 @@ static void test_video_subobject_and_ddi_state_machine(void) {
         CHECK((sup & D3D11_1DDI_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT) != 0u);
     }
 
+    /* Verify WDDM 2.0 format/colorspace conversion checks (HDR10 PQ/HLG -> SDR, SDR -> PQ rejected) */
+    D3DWDDM2_0DDI_CHECK_VIDEO_PROCESSOR_FORMAT_CONVERSION conv;
+    memset(&conv, 0, sizeof(conv));
+    conv.InputFormat      = DXGI_FORMAT_P010;
+    conv.InputColorSpace  = D3DDDI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020;
+    conv.OutputFormat     = DXGI_FORMAT_B8G8R8A8_UNORM;
+    conv.OutputColorSpace = D3DDDI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    vf20.pfnCheckVideoProcessorFormatConversion(hDev, hVpe, &conv);
+    CHECK(conv.Supported == TRUE);
+
+    conv.InputColorSpace  = D3DDDI_COLOR_SPACE_YCBCR_STUDIO_GHLG_TOPLEFT_P2020;
+    vf20.pfnCheckVideoProcessorFormatConversion(hDev, hVpe, &conv);
+    CHECK(conv.Supported == TRUE);
+
+    conv.InputFormat      = DXGI_FORMAT_NV12;
+    conv.InputColorSpace  = D3DDDI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
+    conv.OutputFormat     = DXGI_FORMAT_R10G10B10A2_UNORM;
+    conv.OutputColorSpace = D3DDDI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    vf20.pfnCheckVideoProcessorFormatConversion(hDev, hVpe, &conv);
+    CHECK(conv.Supported == FALSE);
+
     D3D11_1DDIARG_CREATEVIDEOPROCESSOR cvp;
     memset(&cvp, 0, sizeof(cvp));
     cvp.hVideoProcessorEnum = hVpe;
@@ -354,7 +458,7 @@ static void test_video_subobject_and_ddi_state_machine(void) {
     free(vp_mem);
     free(vpe_mem);
 
-    printf("[OK] All 7 Iris v3 video profiles (3x 10-bit P010) & Video Processor DDI verified!\n");
+    printf("[OK] 6 SM7675 and 7 AV1-capable Iris v3 video profiles & Video Processor DDI verified!\n");
 }
 
 int main(void) {

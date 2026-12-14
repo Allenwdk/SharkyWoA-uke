@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-compile, test-sign, and package Adreno732 KMD + upstream UMD + verify tool."""
+"""Cross-compile, test-sign, and package the Adreno 732 KMD, UMDs and diagnostics."""
 from __future__ import annotations
 
 import argparse
@@ -32,11 +32,15 @@ UMD_FILES = (
     "adreno740_d3d12umd.dll",
     "vulkan_freedreno.dll",
     "adreno740_ogl.dll",
+    "adreno740_ogl_zink.dll",
+    "adreno740_ogl_freedreno.dll",
     "freedreno_icd.aarch64.json",
     "adreno740_d3d11umd_x86.dll",
     "adreno740_d3d12umd_x86.dll",
     "vulkan_freedreno_x86.dll",
     "adreno740_ogl_x86.dll",
+    "adreno740_ogl_zink_x86.dll",
+    "adreno740_ogl_freedreno_x86.dll",
     "freedreno_icd.x86.json",
 )
 
@@ -70,11 +74,9 @@ def check_kmd_pe(path: Path) -> None:
 def build(args: argparse.Namespace) -> None:
     kmd_root = args.kmd.resolve(strict=True)
     kmd_src = kmd_root / "src"
-    umd_dir = args.umd.resolve(strict=True)
     wdk_inc = args.wdk_x64.resolve(strict=True) / "Include/10.0.26100.0"
     sdk_inc = args.sdk_inc.resolve(strict=True) / "Include/10.0.26100.0"
     wdk_lib = args.wdk_arm64.resolve(strict=True) / "Lib/10.0.26100.0/km/ARM64"
-    sdk_lib = args.sdk_arm64.resolve(strict=True) / "um/arm64"
     headers = [
         wdk_inc / "km",
         wdk_inc / "km/crt",
@@ -83,10 +85,9 @@ def build(args: argparse.Namespace) -> None:
         sdk_inc / "ucrt",
     ]
 
-    out_dir = args.out.resolve()
+    out_dir = (args.sys_only.parent if args.sys_only else args.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     tools_out = out_dir / "tools"
-    tools_out.mkdir(exist_ok=True)
 
     clang_res = Path(subprocess.check_output([args.clang, "-print-resource-dir"], text=True).strip()) / "include"
 
@@ -101,9 +102,7 @@ def build(args: argparse.Namespace) -> None:
             "-D_ARM64_", "-DARM64", "-D_WIN64", "-D_KERNEL_MODE", "-DNTDDI_VERSION=0x0A00000F",
             "-DPOOL_ZERO_DOWN_LEVEL_SUPPORT=1", "-DADRENO_TARGET_UKE=1",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-mno-stack-arg-probe",
-            "-O2", "-Wall", "-Wextra", "-Wno-unknown-pragmas", "-Wno-microsoft-anon-tag", "-Wno-pragma-pack",
-            "-Wno-missing-field-initializers", "-Wno-unused-parameter", "-Wno-ignored-attributes",
-            "-Wno-incompatible-pointer-types-discards-qualifiers",
+            "-O2", "-Wall", "-Wextra", "-Werror",
             f"-I{kmd_src}", f"-I{kmd_root}",
             *(arg for p in headers for arg in ("-isystem", str(p))),
             "-ivfsoverlay", str(overlay),
@@ -114,6 +113,10 @@ def build(args: argparse.Namespace) -> None:
             obj = work / (Path(src).stem + ".obj")
             subprocess.run([args.clang, *cflags, "-c", str(kmd_src / src), "-o", str(obj)], check=True)
             objs.append(str(obj))
+
+        version = work / "adreno732.res"
+        subprocess.run([args.llvm_rc, "/fo", str(version), str(kmd_src / "adreno732.rc")], check=True)
+        objs.append(str(version))
 
         asm_obj = work / "smc_arm64.obj"
         subprocess.run([
@@ -142,6 +145,12 @@ def build(args: argparse.Namespace) -> None:
         ], check=True, stdout=subprocess.DEVNULL)
         check_kmd_pe(signed_sys)
 
+        if args.sys_only:
+            shutil.copyfile(signed_sys, args.sys_only)
+            return
+
+        umd_dir = args.umd.resolve(strict=True)
+        sdk_lib = args.sdk_arm64.resolve(strict=True) / "um/arm64"
         pack = work / "pack"
         pack.mkdir()
         inf_dst = pack / "Adreno732.inf"
@@ -182,16 +191,43 @@ def build(args: argparse.Namespace) -> None:
             ], check=True)
             built_tools.append((exe_name, exe_p))
 
+        mingw_flags = ["-Wall", "-Wextra", "-Werror", "-O2"]
+        panel = work / "panel.exe"
+        subprocess.run([
+            "aarch64-w64-mingw32-clang", *mingw_flags, "-I", str(kmd_src),
+            "-idirafter", str(sdk_inc / "shared"), str(ROOT / "scripts/uke_panel_verify.c"),
+            "-lgdi32", "-ldwmapi", "-o", str(panel),
+        ], check=True)
+        built_tools.append((panel.name, panel))
+        for arch in ("aarch64", "i686"):
+            ogl = work / f"ogl-{arch}.exe"
+            subprocess.run([
+                f"{arch}-w64-mingw32-clang", *mingw_flags,
+                str(ROOT / "scripts/uke_opengl_verify.c"), "-lopengl32", "-lgdi32", "-o", str(ogl),
+            ], check=True)
+            built_tools.append((ogl.name, ogl))
+            for name, source, libs in (
+                ("shared", "uke_shared_texture_verify.cpp", ["-ld3d11"]),
+                ("exit", "uke_exit_verify.cpp", ["-lgdi32", "-ldxgi", "-ld3d11"]),
+                ("d3d12", "uke_d3d12_verify.cpp", ["-ldxgi", "-ld3d12"]),
+            ):
+                exe = work / f"{name}-{arch}.exe"
+                subprocess.run([
+                    f"{arch}-w64-mingw32-clang++", *mingw_flags, "-std=c++17", "-static",
+                    "-I", str(kmd_src), "-idirafter", str(sdk_inc / "shared"),
+                    str(ROOT / "scripts" / source), *libs, "-ldxguid", "-o", str(exe),
+                ], check=True)
+                built_tools.append((exe.name, exe))
+
         # Sync staged output cleanly
         for item in out_dir.iterdir():
-            if item.name == "tools":
-                continue
             if item.is_dir():
                 shutil.rmtree(item)
             else:
                 item.unlink()
         for item in pack.iterdir():
             shutil.copyfile(item, out_dir / item.name)
+        tools_out.mkdir()
         for exe_name, exe_p in built_tools:
             shutil.copyfile(exe_p, tools_out / exe_name)
 
@@ -214,13 +250,17 @@ def main() -> None:
     p.add_argument("--wdk-arm64", type=Path, default=host / "wdk/microsoft.windows.wdk.arm64/c")
     p.add_argument("--sdk-inc", type=Path, default=host / "sdk/microsoft.windows.sdk.cpp/c")
     p.add_argument("--sdk-arm64", type=Path, default=host / "sdk/microsoft.windows.sdk.cpp.arm64/c")
-    p.add_argument("--cert", type=Path, default=host / "uke-probe-signing/uke-probe.pem")
-    p.add_argument("--key", type=Path, default=host / "uke-probe-signing/uke-probe.key")
+    p.add_argument("--cert", type=Path, default=host / "uke-gpu-signing/uke-gpu-test.pem")
+    p.add_argument("--key", type=Path, default=host / "uke-gpu-signing/uke-gpu-test.key")
     p.add_argument("--clang", default="/usr/bin/clang")
+    p.add_argument("--llvm-rc", default="llvm-rc")
     p.add_argument("--lld-link", default="/usr/bin/lld-link")
     p.add_argument("--osslsigncode", default=str(host / "osslsigncode-build/osslsigncode"))
     p.add_argument("--cat-tool", type=Path, default=WS_ROOT / "SM8550Kit/tools/make_cat.py")
-    p.add_argument("--out", type=Path, default=ROOT / "dist/adreno732-pack")
+    output = p.add_mutually_exclusive_group()
+    output.add_argument("--out", type=Path, default=ROOT / "dist/adreno732-pack")
+    output.add_argument("--sys-only", type=Path, metavar="FILE",
+                        help="Build only the test-signed kernel driver without UMD or package inputs")
     args = p.parse_args()
     build(args)
 
