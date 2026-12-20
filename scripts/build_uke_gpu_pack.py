@@ -35,6 +35,8 @@ UMD_FILES = (
     "adreno740_ogl_zink.dll",
     "adreno740_ogl_freedreno.dll",
     "freedreno_icd.aarch64.json",
+    "adreno740_opencl.dll",
+    "OpenCL.dll",
     "adreno740_d3d11umd_x86.dll",
     "adreno740_d3d12umd_x86.dll",
     "vulkan_freedreno_x86.dll",
@@ -42,6 +44,8 @@ UMD_FILES = (
     "adreno740_ogl_zink_x86.dll",
     "adreno740_ogl_freedreno_x86.dll",
     "freedreno_icd.x86.json",
+    "adreno740_opencl_x86.dll",
+    "OpenCL_x86.dll",
 )
 
 
