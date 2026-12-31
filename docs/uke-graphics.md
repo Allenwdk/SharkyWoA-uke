@@ -14,6 +14,8 @@
 | Adreno740-D3D12-VKD3D | `c91987f` | vkd3d-proton 从实际适配器读取设备信息 |
 | QcomIris | `7bcb635` | 输出队列重试、SM7675 电源时序和 SMMU、双架构 Media Foundation 转换器 |
 
+> **已知问题：** 清单固定的 Adreno740-D3D11-DXVK `240eaae` 不含紧随其后的修复 [`2924e84`](https://github.com/Allenwdk/Adreno740-D3D11-DXVK/commit/2924e840)。按清单构建的 `adreno740_d3d11umd.dll` 会丢弃 `ResourceConvert` 和 `ResourceConvertRegion` 复制，《原神》受光的墙面和地面颜色错误。自行构建时请使用包含该提交的版本。换用后 D3D11 文件的摘要与本清单不同，来源检查和重建检查会报告不一致。
+
 图形编译流程和测试已对照 [v1.9.1-hotfix](https://github.com/SharkyWoA/SharkyWoA-sheng/releases/tag/v1.9.1-hotfix) 与 [SharkyWoA-sheng main](https://github.com/SharkyWoA/SharkyWoA-sheng/tree/cfed24a7a75f3d30676a5030147257b2bbe8ab2c)。发行包仅提供驱动、设置接口和诊断工具，不含图形设置应用。保留上游 AV1 配置测试，同时根据 SM7675 固件返回的编解码掩码筛选实际可用的配置。
 
 在集成仓根目录运行以下命令。默认目录结构为本仓与清单中的五个仓库、`SM8550Kit` 和 `SharkyWoA-sheng` 同级。构建前用清单检查这五个检出的版本。
